@@ -353,22 +353,22 @@ class _EpicPenHomeState extends State<EpicPenHome> {
   Widget _buildToolbar(BuildContext context, {required bool isShrunk}) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF1E2022).withOpacity(0.85),
+        color: const Color(0xFF1E2022).withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: Colors.white.withOpacity(0.12),
+          color: Colors.white.withValues(alpha: 0.12),
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.4),
+            color: Colors.black.withValues(alpha: 0.4),
             blurRadius: 16,
             spreadRadius: 2,
             offset: const Offset(0, 4),
           ),
           if (activeTool != DrawType.cursor)
             BoxShadow(
-              color: activeColor.withOpacity(0.15),
+              color: activeColor.withValues(alpha: 0.15),
               blurRadius: 12,
               spreadRadius: 1,
             ),
@@ -383,12 +383,12 @@ class _EpicPenHomeState extends State<EpicPenHome> {
               height: 36,
               width: double.infinity,
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.04),
+                color: Colors.white.withValues(alpha: 0.04),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(21)),
               ),
               child: Icon(
                 Icons.drag_handle,
-                color: Colors.white.withOpacity(0.5),
+                color: Colors.white.withValues(alpha: 0.5),
                 size: 20,
               ),
             ),
@@ -490,7 +490,7 @@ class _EpicPenHomeState extends State<EpicPenHome> {
                               shape: BoxShape.circle,
                               boxShadow: [
                                 BoxShadow(
-                                  color: activeColor.withOpacity(0.4),
+                                  color: activeColor.withValues(alpha: 0.4),
                                   blurRadius: 4,
                                 ),
                               ],
@@ -556,12 +556,12 @@ class _EpicPenHomeState extends State<EpicPenHome> {
                 height: 36,
                 width: double.infinity,
                 decoration: BoxDecoration(
-                  color: Colors.red.withOpacity(0.08),
+                  color: Colors.red.withValues(alpha: 0.08),
                   borderRadius: const BorderRadius.vertical(bottom: Radius.circular(21)),
                 ),
                 child: Icon(
                   Icons.power_settings_new,
-                  color: Colors.redAccent.withOpacity(0.7),
+                  color: Colors.redAccent.withValues(alpha: 0.7),
                   size: 18,
                 ),
               ),
@@ -595,12 +595,12 @@ class _EpicPenHomeState extends State<EpicPenHome> {
           Container(
             padding: const EdgeInsets.symmetric(vertical: 4.0),
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.2),
+              color: Colors.black.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Column(
               children: colors.map((color) {
-                final isSelected = color.value == activeColor.value;
+                final isSelected = color.toARGB32() == activeColor.toARGB32();
                 return GestureDetector(
                   onTap: () {
                     setState(() {
@@ -623,7 +623,7 @@ class _EpicPenHomeState extends State<EpicPenHome> {
                         boxShadow: [
                           if (isSelected)
                             BoxShadow(
-                              color: color.withOpacity(0.6),
+                              color: color.withValues(alpha: 0.6),
                               blurRadius: 4,
                             ),
                         ],
@@ -689,11 +689,11 @@ class _ToolbarButtonState extends State<_ToolbarButton> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: widget.isActive
-                        ? Colors.white.withOpacity(0.08)
+                        ? Colors.white.withValues(alpha: 0.08)
                         : Colors.transparent,
                     border: Border.all(
                       color: widget.isActive
-                          ? (widget.color ?? const Color(0xFF00ADB5)).withOpacity(0.4)
+                          ? (widget.color ?? const Color(0xFF00ADB5)).withValues(alpha: 0.4)
                           : Colors.transparent,
                       width: 1.5,
                     ),
@@ -722,7 +722,7 @@ class _Divider extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
       child: Container(
         height: 1,
-        color: Colors.white.withOpacity(0.08),
+        color: Colors.white.withValues(alpha: 0.08),
       ),
     );
   }

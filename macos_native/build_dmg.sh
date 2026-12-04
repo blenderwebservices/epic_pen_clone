@@ -7,7 +7,7 @@ OUT_DIR="$ROOT_DIR/build/macos_native"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$OUT_DIR/epic_pen_clone.app"
 VERSION_FILE="$ROOT_DIR/VERSION_SEQ"
-ENTITLEMENTS="$ROOT_DIR/macos/Runner/Release.entitlements"
+ENTITLEMENTS="$ROOT_DIR/macos_native/Release.entitlements"
 ICONSET_SRC="$ROOT_DIR/macos/Runner/Assets.xcassets/AppIcon.appiconset"
 
 # Increment sequential build version
@@ -43,29 +43,34 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR" "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 SOURCES=(
+  "$SRC_DIR/LicenseManager.swift"
+  "$SRC_DIR/GlobalHotKeyManager.swift"
   "$SRC_DIR/Models.swift"
   "$SRC_DIR/CanvasOverlayWindow.swift"
   "$SRC_DIR/ToolbarWindow.swift"
+  "$SRC_DIR/SettingsWindow.swift"
   "$SRC_DIR/AppDelegate.swift"
   "$SRC_DIR/main.swift"
 )
 
-echo "=== Compiling x86_64 slice (AppKit/CoreGraphics, no Metal) ==="
+echo "=== Compiling x86_64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal) ==="
 xcrun swiftc \
   -O \
   -sdk "$SDK_PATH" \
   -target x86_64-apple-macos12.0 \
   -framework Cocoa \
+  -framework Carbon \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
   -o "$OUT_DIR/epic_pen_clone_x86_64"
 
-echo "=== Compiling arm64 slice (AppKit/CoreGraphics, no Metal) ==="
+echo "=== Compiling arm64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal) ==="
 xcrun swiftc \
   -O \
   -sdk "$SDK_PATH" \
   -target arm64-apple-macos12.0 \
   -framework Cocoa \
+  -framework Carbon \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
   -o "$OUT_DIR/epic_pen_clone_arm64"

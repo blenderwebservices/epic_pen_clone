@@ -15,6 +15,7 @@ enum GlobalHotKeyAction: UInt32, CaseIterable {
     case undo = 11
     case cycleBrushSize = 12
     case openSettings = 13
+    case togglePanel = 14
 
     var title: String {
         switch self {
@@ -31,6 +32,7 @@ enum GlobalHotKeyAction: UInt32, CaseIterable {
         case .undo: return "Deshacer último trazo"
         case .cycleBrushSize: return "Cambiar grosor de pincel"
         case .openSettings: return "Abrir Ajustes y Licencia"
+        case .togglePanel: return "Mostrar / Ocultar panel flotante"
         }
     }
 
@@ -49,6 +51,7 @@ enum GlobalHotKeyAction: UInt32, CaseIterable {
         case .undo: return "⌃⌥Z"
         case .cycleBrushSize: return "⌃⌥B"
         case .openSettings: return "⌃⌥,"
+        case .togglePanel: return "⌃⌥H"
         }
     }
 
@@ -67,6 +70,7 @@ enum GlobalHotKeyAction: UInt32, CaseIterable {
         case .undo: return UInt32(kVK_ANSI_Z)
         case .cycleBrushSize: return UInt32(kVK_ANSI_B)
         case .openSettings: return UInt32(kVK_ANSI_Comma)
+        case .togglePanel: return UInt32(kVK_ANSI_H)
         }
     }
 

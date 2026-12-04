@@ -1,13 +1,17 @@
 import Cocoa
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let state = AppState()
     private var canvasWindow: CanvasOverlayWindow!
     private var toolbarWindow: ToolbarWindow!
     private var settingsController: SettingsWindowController?
+    private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
+    private var isToolbarHidden: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
+        setupStatusBarItem()
 
         let screen = NSScreen.main ?? NSScreen.screens.first!
 
@@ -24,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.canvasWindow.makeKey()
                 }
             }
-            self.toolbarWindow.orderFrontRegardless()
+            if !self.isToolbarHidden {
+                self.toolbarWindow.orderFrontRegardless()
+            }
         }
 
         state.onCanvasNeedsRedraw = { [weak self] in
@@ -50,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.captureAnnotatedScreenshot()
         }
 
+        toolbarWindow.onMinimizePanel = { [weak self] in
+            self?.hideToolbarPanel()
+        }
+
         LicenseManager.shared.onLicenseChanged = { [weak self] in
             self?.toolbarWindow.toolbarView.refreshFromState()
         }
@@ -67,7 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        return true
+        // Keep app running in the Menu Bar (NSStatusBar) when the floating panel is minimized/hidden
+        return false
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -75,15 +86,175 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        toolbarWindow?.makeKeyAndOrderFront(nil)
-        toolbarWindow?.orderFrontRegardless()
+        showToolbarPanel()
         return true
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         let targetScreen = toolbarWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
         canvasWindow?.syncWithState(state, targetScreen: targetScreen)
+        if !isToolbarHidden {
+            toolbarWindow?.orderFrontRegardless()
+        }
+    }
+
+    // MARK: - Panel Visibility & Top-Right Menu Bar (NSStatusBar)
+
+    private func hideToolbarPanel() {
+        isToolbarHidden = true
+        toolbarWindow?.orderOut(nil)
+        state.showHUD("Panel oculto — recupéralo desde el icono superior o ⌃⌥H", duration: 2.3)
+    }
+
+    private func showToolbarPanel() {
+        isToolbarHidden = false
+        toolbarWindow?.makeKeyAndOrderFront(nil)
         toolbarWindow?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func toggleToolbarPanelAction() {
+        if isToolbarHidden {
+            showToolbarPanel()
+        } else {
+            hideToolbarPanel()
+        }
+    }
+
+    private func setupStatusBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = createStatusBarTemplateIcon()
+            button.toolTip = "penScreen — Herramientas de pantalla"
+        }
+
+        let menu = NSMenu(title: "penScreen")
+        menu.delegate = self
+        item.menu = menu
+
+        self.statusItem = item
+        self.statusMenu = menu
+        rebuildStatusMenu(menu)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu == statusMenu {
+            rebuildStatusMenu(menu)
+        }
+    }
+
+    private func rebuildStatusMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let togglePanelTitle = isToolbarHidden
+            ? "Mostrar panel flotante (⌃⌥H)"
+            : "Ocultar panel flotante (⌃⌥H)"
+        let togglePanelItem = NSMenuItem(title: togglePanelTitle, action: #selector(toggleToolbarPanelAction), keyEquivalent: "")
+        togglePanelItem.target = self
+        menu.addItem(togglePanelItem)
+
+        menu.addItem(.separator())
+
+        let toolHeader = NSMenuItem(title: "Herramientas rápidas", action: nil, keyEquivalent: "")
+        toolHeader.isEnabled = false
+        menu.addItem(toolHeader)
+
+        let quickTools: [(String, Selector, DrawType)] = [
+            ("Cursor / Interactuar (⌃⌥1)", #selector(selectCursorTool), .cursor),
+            ("Lápiz (⌃⌥2)", #selector(selectPenTool), .pen),
+            ("Punto de enfoque (⌃⌥7)", #selector(selectSpotlightTool), .spotlight),
+            ("Flecha [PRO]", #selector(selectArrowTool), .arrow),
+            ("Resaltador [PRO]", #selector(selectHighlighterTool), .highlighter),
+            ("Puntero láser [PRO]", #selector(selectLaserTool), .laser),
+            ("Sellos numerados ① ② ③ [PRO]", #selector(selectStepStampTool), .stepStamp),
+        ]
+        for (title, sel, type) in quickTools {
+            let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            item.target = self
+            item.state = (state.activeTool == type || (type == .spotlight && state.isSpotlightVisible)) ? .on : .off
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let visTitle = state.isCanvasVisible
+            ? "Ocultar anotaciones (⌃⌥V)"
+            : "Mostrar anotaciones (⌃⌥V)"
+        let visItem = NSMenuItem(title: visTitle, action: #selector(toggleVisibilityAction), keyEquivalent: "")
+        visItem.target = self
+        menu.addItem(visItem)
+
+        let boardItem = NSMenuItem(title: "Pizarra [PRO]: \(state.boardMode.displayName)", action: #selector(cycleBoardAction), keyEquivalent: "")
+        boardItem.target = self
+        boardItem.state = (state.boardMode != .transparent) ? .on : .off
+        menu.addItem(boardItem)
+
+        let shotItem = NSMenuItem(title: "Captura rápida con anotaciones [PRO]", action: #selector(screenshotAction), keyEquivalent: "")
+        shotItem.target = self
+        menu.addItem(shotItem)
+
+        let clearItem = NSMenuItem(title: "Limpiar pantalla (⌃⌥C)", action: #selector(clearAction), keyEquivalent: "")
+        clearItem.target = self
+        menu.addItem(clearItem)
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(title: "Ajustes… (⌃⌥,)", action: #selector(openSettingsMenuAction), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        let licenseTitle = LicenseManager.shared.isLicensed
+            ? "Licencia PRO (Activa)…"
+            : "Licencia PRO (Suscripción / Permanente)…"
+        let licenseItem = NSMenuItem(title: licenseTitle, action: #selector(openLicenseMenuAction), keyEquivalent: "")
+        licenseItem.target = self
+        menu.addItem(licenseItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Salir de penScreen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+    }
+
+    private func createStatusBarTemplateIcon() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let img = NSImage(size: size, flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Stylized pen angled diagonally (matching penScreen brand)
+            ctx.saveGState()
+            ctx.translateBy(x: 9.5, y: 8.5)
+            ctx.rotate(by: -.pi / 4.0)
+            let body = NSBezierPath(roundedRect: NSRect(x: -5.5, y: -2.2, width: 11.0, height: 4.4), xRadius: 1.5, yRadius: 1.5)
+            body.lineWidth = 1.5
+            body.stroke()
+
+            // Pen tip triangle
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: -5.5, y: -2.0))
+            ctx.addLine(to: CGPoint(x: -8.6, y: 0.0))
+            ctx.addLine(to: CGPoint(x: -5.5, y: 2.0))
+            ctx.closePath()
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Ink swoosh curve beneath the pen tip
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: 2.5, y: 14.8))
+            ctx.addCurve(to: CGPoint(x: 15.2, y: 14.2), control1: CGPoint(x: 6.5, y: 16.5), control2: CGPoint(x: 11.5, y: 12.2))
+            ctx.setLineWidth(1.6)
+            ctx.strokePath()
+
+            ctx.restoreGState()
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     // MARK: - Global Hotkeys (Basic Functions)
@@ -124,6 +295,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.state.cycleBrushSize()
             case .openSettings:
                 self.openSettings(tab: 0)
+            case .togglePanel:
+                self.toggleToolbarPanelAction()
             }
         }
 

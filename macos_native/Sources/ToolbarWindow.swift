@@ -12,6 +12,7 @@ final class ToolbarWindow: NSWindow {
     var onScreenChanged: ((NSScreen?) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
+    var onMinimizePanel: (() -> Void)?
 
     init(state: AppState, screen: NSScreen) {
         self.state = state
@@ -66,6 +67,9 @@ final class ToolbarWindow: NSWindow {
         }
         self.toolbarView.onCaptureScreenshot = { [weak self] in
             self?.onCaptureScreenshot?()
+        }
+        self.toolbarView.onMinimizePanel = { [weak self] in
+            self?.onMinimizePanel?()
         }
     }
 
@@ -194,6 +198,7 @@ final class ToolbarContainerView: NSView {
     var onDragEnd: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
+    var onMinimizePanel: (() -> Void)?
 
     private var dragHandle: DragHandleView!
 
@@ -244,10 +249,11 @@ final class ToolbarContainerView: NSView {
 
     private func buildControls() {
         dragHandle = DragHandleView(frame: .zero)
-        dragHandle.toolTip = "Arrastrar barra"
+        dragHandle.toolTip = "Arrastrar barra (botón − para ocultar panel)"
         dragHandle.onDragStart = { [weak self] pt in self?.onDragStart?(pt) }
         dragHandle.onDragMove = { [weak self] pt in self?.onDragMove?(pt) }
         dragHandle.onDragEnd = { [weak self] in self?.onDragEnd?() }
+        dragHandle.onMinimize = { [weak self] in self?.onMinimizePanel?() }
         addSubview(dragHandle)
 
         // Basic controls
@@ -565,25 +571,77 @@ final class DragHandleView: NSView {
     var onDragStart: ((NSPoint) -> Void)?
     var onDragMove: ((NSPoint) -> Void)?
     var onDragEnd: (() -> Void)?
+    var onMinimize: (() -> Void)?
+
+    private var isDragging = false
+    private var isMinimizeHovered = false
+    private var trackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
 
+    private var minimizeButtonRect: NSRect {
+        NSRect(x: bounds.width - 25.0, y: 6.0, width: 18.0, height: 18.0)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
+        let dragZone = NSRect(x: 0, y: 0, width: bounds.width - 26.0, height: bounds.height)
+        addCursorRect(dragZone, cursor: .openHand)
+        addCursorRect(minimizeButtonRect, cursor: .arrow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let hovered = minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(pt)
+        if hovered != isMinimizeHovered {
+            isMinimizeHovered = hovered
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if isMinimizeHovered {
+            isMinimizeHovered = false
+            needsDisplay = true
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
+        let localPt = convert(event.locationInWindow, from: nil)
+        if minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(localPt) {
+            isDragging = false
+            onMinimize?()
+            return
+        }
+        isDragging = true
         let downPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         onDragStart?(downPoint)
         NSCursor.closedHand.push()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
         onDragMove?(NSEvent.mouseLocation)
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        isDragging = false
         onDragEnd?()
         NSCursor.pop()
     }
@@ -597,12 +655,31 @@ final class DragHandleView: NSView {
         NSColor.white.withAlphaComponent(0.05).setFill()
         bounds.fill()
 
+        // Grip lines slightly shifted left to visually balance with the right minimize button
         NSColor.white.withAlphaComponent(0.45).setFill()
-        let barW: CGFloat = 26
+        let barW: CGFloat = 24
         let barH: CGFloat = 2
-        let x = (bounds.width - barW) * 0.5
+        let x = (bounds.width - 20.0 - barW) * 0.5 + 4.0
         NSBezierPath(roundedRect: NSRect(x: x, y: 11, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
         NSBezierPath(roundedRect: NSRect(x: x, y: 17, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
+
+        // Subtle minimize button ("–") on the right side of the handle
+        let minRect = minimizeButtonRect
+        let minCircle = NSBezierPath(ovalIn: minRect)
+        let bgAlpha: CGFloat = isMinimizeHovered ? 0.24 : 0.10
+        NSColor.white.withAlphaComponent(bgAlpha).setFill()
+        minCircle.fill()
+
+        let dashW: CGFloat = 8.0
+        let dashH: CGFloat = 1.8
+        let dashRect = NSRect(
+            x: minRect.midX - dashW * 0.5,
+            y: minRect.midY - dashH * 0.5,
+            width: dashW,
+            height: dashH
+        )
+        NSColor.white.withAlphaComponent(isMinimizeHovered ? 0.95 : 0.72).setFill()
+        NSBezierPath(roundedRect: dashRect, xRadius: 0.9, yRadius: 0.9).fill()
 
         ctx.restoreGState()
     }

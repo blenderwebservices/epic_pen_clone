@@ -4,10 +4,32 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DIR="$ROOT_DIR/macos_native/Sources"
 OUT_DIR="$ROOT_DIR/build/macos_native"
+DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$OUT_DIR/epic_pen_clone.app"
-DMG_OUT="$ROOT_DIR/epic_pen_clone-1.0.0.dmg"
+VERSION_FILE="$ROOT_DIR/VERSION_SEQ"
 ENTITLEMENTS="$ROOT_DIR/macos/Runner/Release.entitlements"
 ICONSET_SRC="$ROOT_DIR/macos/Runner/Assets.xcassets/AppIcon.appiconset"
+
+# Increment sequential build version
+if [ -f "$VERSION_FILE" ]; then
+  PREV_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+else
+  PREV_VERSION="0"
+fi
+if ! [[ "$PREV_VERSION" =~ ^[0-9]+$ ]]; then
+  PREV_VERSION="0"
+fi
+SEQ_VERSION=$((PREV_VERSION + 1))
+printf "%s\n" "$SEQ_VERSION" > "$VERSION_FILE"
+
+BUILD_YEAR="$(date +%Y)"
+BUILD_MONTH="$(date +%m)"
+BUILD_DAY="$(date +%d)"
+BUILD_HOUR="$(date +%H%M)"
+DMG_NAME="penScreen-${SEQ_VERSION}-${BUILD_YEAR}-${BUILD_MONTH}-${BUILD_DAY}-${BUILD_HOUR}.dmg"
+mkdir -p "$DIST_DIR"
+DMG_OUT="$DIST_DIR/$DMG_NAME"
+echo "Build version: $SEQ_VERSION -> dist/$DMG_NAME"
 
 if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
@@ -86,6 +108,7 @@ iconutil -c icns "$ICONSET_TMP" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 rm -rf "$(dirname "$ICONSET_TMP")"
 
 cp "$ROOT_DIR/macos_native/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SEQ_VERSION" "$APP_BUNDLE/Contents/Info.plist"
 printf "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
 
 echo "=== Signing .app bundle ==="

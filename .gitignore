@@ -4,6 +4,7 @@
 *.pyc
 *.swp
 *.dmg
+*.exe
 .DS_Store
 .atom/
 .build/

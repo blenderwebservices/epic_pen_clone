@@ -33,13 +33,25 @@ final class ToolbarWindow: NSWindow {
         self.isMovableByWindowBackground = false
         self.contentView = toolbarView
 
-        self.toolbarView.onDragDelta = { [weak self] dx, dy in
-            self?.moveBy(dx: dx, dy: dy)
+        self.toolbarView.onDragStart = { [weak self] screenPoint in
+            self?.beginDrag(at: screenPoint)
+        }
+        self.toolbarView.onDragMove = { [weak self] screenPoint in
+            self?.updateDrag(to: screenPoint)
+        }
+        self.toolbarView.onDragEnd = { [weak self] in
+            self?.endDrag()
         }
     }
 
+    private var dragGrabOffset: NSPoint?
+
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        return frameRect
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
@@ -92,9 +104,20 @@ final class ToolbarWindow: NSWindow {
         self.toolbarView.refreshFromState()
     }
 
-    private func moveBy(dx: CGFloat, dy: CGFloat) {
+    private func beginDrag(at screenPoint: NSPoint) {
+        dragGrabOffset = NSPoint(
+            x: screenPoint.x - frame.origin.x,
+            y: screenPoint.y - frame.origin.y
+        )
+    }
+
+    private func updateDrag(to screenPoint: NSPoint) {
+        guard let offset = dragGrabOffset else { return }
         let previousScreen = self.screen
-        var newOrigin = NSPoint(x: frame.origin.x + dx, y: frame.origin.y + dy)
+        var newOrigin = NSPoint(
+            x: screenPoint.x - offset.x,
+            y: screenPoint.y - offset.y
+        )
 
         // Clamp within union of all screens so toolbar stays accessible even on multi-monitor setups
         let allScreensRect = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
@@ -107,6 +130,10 @@ final class ToolbarWindow: NSWindow {
         if self.screen != previousScreen {
             onScreenChanged?(self.screen)
         }
+    }
+
+    private func endDrag() {
+        dragGrabOffset = nil
     }
 }
 
@@ -125,7 +152,9 @@ enum ToolbarIconKind {
 
 final class ToolbarContainerView: NSView {
     private let state: AppState
-    var onDragDelta: ((CGFloat, CGFloat) -> Void)?
+    var onDragStart: ((NSPoint) -> Void)?
+    var onDragMove: ((NSPoint) -> Void)?
+    var onDragEnd: (() -> Void)?
 
     private var dragHandle: DragHandleView!
     private var visibilityButton: ToolbarIconButton!
@@ -162,8 +191,14 @@ final class ToolbarContainerView: NSView {
     private func buildControls() {
         dragHandle = DragHandleView(frame: .zero)
         dragHandle.toolTip = "Drag Toolbar"
-        dragHandle.onDragDelta = { [weak self] dx, dy in
-            self?.onDragDelta?(dx, dy)
+        dragHandle.onDragStart = { [weak self] point in
+            self?.onDragStart?(point)
+        }
+        dragHandle.onDragMove = { [weak self] point in
+            self?.onDragMove?(point)
+        }
+        dragHandle.onDragEnd = { [weak self] in
+            self?.onDragEnd?()
         }
         addSubview(dragHandle)
 
@@ -366,8 +401,9 @@ final class ToolbarContainerView: NSView {
 // MARK: - Subviews
 
 final class DragHandleView: NSView {
-    var onDragDelta: ((CGFloat, CGFloat) -> Void)?
-    private var lastScreenPoint: NSPoint?
+    var onDragStart: ((NSPoint) -> Void)?
+    var onDragMove: ((NSPoint) -> Void)?
+    var onDragEnd: (() -> Void)?
 
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
@@ -377,20 +413,17 @@ final class DragHandleView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        lastScreenPoint = NSEvent.mouseLocation
+        let downPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        onDragStart?(downPoint)
         NSCursor.closedHand.push()
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let current = NSEvent.mouseLocation
-        if let last = lastScreenPoint {
-            onDragDelta?(current.x - last.x, current.y - last.y)
-        }
-        lastScreenPoint = current
+        onDragMove?(NSEvent.mouseLocation)
     }
 
     override func mouseUp(with event: NSEvent) {
-        lastScreenPoint = nil
+        onDragEnd?()
         NSCursor.pop()
     }
 

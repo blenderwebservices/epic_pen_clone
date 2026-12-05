@@ -1,5 +1,11 @@
 import Cocoa
 
+enum FeatureTier {
+    case basic
+    case pro
+    case plus
+}
+
 enum DrawType: CaseIterable {
     // Basic tools
     case cursor
@@ -16,14 +22,29 @@ enum DrawType: CaseIterable {
     case laser
     case stepStamp
 
-    var isPro: Bool {
+    // PLUS tools
+    case text
+    case pixelate
+    case selectMove
+    case curvedArrow
+    case magnifier
+    case regionCapture
+    case pixelRuler
+    case eyedropper
+
+    var tier: FeatureTier {
         switch self {
+        case .cursor, .pen, .line, .rect, .circle, .eraser, .spotlight:
+            return .basic
         case .arrow, .highlighter, .laser, .stepStamp:
-            return true
-        default:
-            return false
+            return .pro
+        case .text, .pixelate, .selectMove, .curvedArrow, .magnifier, .regionCapture, .pixelRuler, .eyedropper:
+            return .plus
         }
     }
+
+    var isPro: Bool { tier == .pro }
+    var isPlus: Bool { tier == .plus }
 }
 
 enum BoardMode: Int, CaseIterable {
@@ -64,6 +85,11 @@ struct DrawElement {
     let strokeWidth: CGFloat
     let isDashed: Bool
     var stampNumber: Int? = nil
+    var text: String? = nil
+    var fontSize: CGFloat = 22.0
+    var isFilled: Bool = false
+    var fillOpacity: CGFloat = 0.22
+    var pixelatedImage: CGImage? = nil
 }
 
 struct LaserStroke {
@@ -73,44 +99,111 @@ struct LaserStroke {
     var lastUpdated: TimeInterval
 }
 
+struct ClickRipple {
+    let screenPoint: NSPoint
+    let isRightClick: Bool
+    let startedAt: TimeInterval
+}
+
+struct KeystrokeBadge {
+    let text: String
+    let startedAt: TimeInterval
+}
+
 enum AppTheme {
     static let accent = NSColor(srgbRed: 0x00 / 255.0, green: 0xAD / 255.0, blue: 0xB5 / 255.0, alpha: 1.0)
     static let proGold = NSColor(srgbRed: 0xF5 / 255.0, green: 0xB0 / 255.0, blue: 0x41 / 255.0, alpha: 1.0)
     static let proGoldDark = NSColor(srgbRed: 0x1A / 255.0, green: 0x16 / 255.0, blue: 0x08 / 255.0, alpha: 1.0)
-    static let toolbarBg = NSColor(srgbRed: 0x1E / 255.0, green: 0x20 / 255.0, blue: 0x22 / 255.0, alpha: 0.92)
+    static let plusPurple = NSColor(srgbRed: 0xA8 / 255.0, green: 0x55 / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+    static let plusPurpleText = NSColor.white
+    static let toolbarBg = NSColor(srgbRed: 0x1E / 255.0, green: 0x20 / 255.0, blue: 0x22 / 255.0, alpha: 0.93)
     static let toolbarBorder = NSColor.white.withAlphaComponent(0.14)
     static let divider = NSColor.white.withAlphaComponent(0.10)
     static let iconInactive = NSColor.white.withAlphaComponent(0.78)
     static let redAccent = NSColor(srgbRed: 1.0, green: 0x52 / 255.0, blue: 0x52 / 255.0, alpha: 1.0)
 
-    static let palette: [NSColor] = [
-        NSColor(srgbRed: 0xFF / 255.0, green: 0x2E / 255.0, blue: 0x63 / 255.0, alpha: 1.0), // Neon Red
-        NSColor(srgbRed: 0x08 / 255.0, green: 0xD9 / 255.0, blue: 0xD6 / 255.0, alpha: 1.0), // Cyan
-        NSColor(srgbRed: 0xFF / 255.0, green: 0xD4 / 255.0, blue: 0x60 / 255.0, alpha: 1.0), // Yellow
-        NSColor(srgbRed: 0xF0 / 255.0, green: 0x8A / 255.0, blue: 0x5D / 255.0, alpha: 1.0), // Orange
-        NSColor(srgbRed: 0xB8 / 255.0, green: 0x3B / 255.0, blue: 0x5E / 255.0, alpha: 1.0), // Purple
-        NSColor.white,                                                                      // White
-        NSColor(srgbRed: 0x25 / 255.0, green: 0x2A / 255.0, blue: 0x34 / 255.0, alpha: 1.0), // Dark Grey
+    static let defaultPaletteHex: [String] = [
+        "#FF2E63", // Neon Red
+        "#08D9D6", // Cyan
+        "#FFD460", // Yellow
+        "#F08A5D", // Orange
+        "#B83B5E", // Purple
+        "#FFFFFF", // White
+        "#252A34", // Dark Grey
     ]
 
     static let brushSizes: [CGFloat] = [2.0, 5.0, 10.0, 15.0, 25.0]
+
+    static func color(fromHex hex: String) -> NSColor {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let val = UInt32(cleaned, radix: 16) else { return .systemPink }
+        let r = CGFloat((val >> 16) & 0xFF) / 255.0
+        let g = CGFloat((val >> 8) & 0xFF) / 255.0
+        let b = CGFloat(val & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    static func hexString(from color: NSColor) -> String {
+        guard let c = color.usingColorSpace(.sRGB) else { return "#FF2E63" }
+        let r = Int(round(c.redComponent * 255.0))
+        let g = Int(round(c.greenComponent * 255.0))
+        let b = Int(round(c.blueComponent * 255.0))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+}
+
+final class DisplayCanvasData {
+    var drawingElements: [DrawElement] = []
+    var redoStack: [DrawElement] = []
+    var currentDrawingElement: DrawElement? = nil
+    var laserStrokes: [LaserStroke] = []
+    var frozenImage: CGImage? = nil
+    var magnifierSnapshot: CGImage? = nil
+    var selectedElementIndex: Int? = nil
+    var rulerPoints: [CGPoint] = []
+    var regionSelectionRect: CGRect? = nil
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
 }
 
 final class AppState {
     var activeTool: DrawType = .cursor {
         didSet {
-            if activeTool != .cursor && activeTool != .spotlight {
+            if activeTool != .cursor && activeTool != .spotlight && activeTool != .magnifier {
                 isCanvasVisible = true
             }
             if activeTool == .cursor {
                 isSpotlightPinned = false
+                isMagnifierPinned = false
+                clearSelection()
+            }
+            if activeTool != .selectMove {
+                clearSelection()
             }
             notifyChange()
         }
     }
 
-    var activeColor: NSColor = AppTheme.palette[0] {
-        didSet { notifyChange() }
+    var palette: [NSColor] = []
+    var activePaletteIndex: Int = 0
+    var activeColor: NSColor {
+        get {
+            guard activePaletteIndex >= 0 && activePaletteIndex < palette.count else {
+                return palette.first ?? AppTheme.color(fromHex: "#FF2E63")
+            }
+            return palette[activePaletteIndex]
+        }
+        set {
+            if activePaletteIndex >= 0 && activePaletteIndex < palette.count {
+                palette[activePaletteIndex] = newValue
+                savePaletteToPrefs()
+            }
+            notifyChange()
+        }
     }
 
     var brushSize: CGFloat = 5.0 {
@@ -118,6 +211,10 @@ final class AppState {
     }
 
     var isDashed: Bool = false {
+        didSet { notifyChange() }
+    }
+
+    var isShapeFilled: Bool = false {
         didSet { notifyChange() }
     }
 
@@ -129,7 +226,7 @@ final class AppState {
         didSet { notifyChange() }
     }
 
-    // PRO: Instant whiteboard / blackboard mode
+    // PRO: Whiteboard / Blackboard
     var boardMode: BoardMode = .transparent {
         didSet { notifyChange() }
     }
@@ -138,19 +235,15 @@ final class AppState {
     var spotlightCenter: CGPoint? = nil {
         didSet { notifyCanvasOnly() }
     }
-
     var spotlightRadius: CGFloat = 140.0 {
         didSet { notifyCanvasOnly() }
     }
-
     var spotlightShape: SpotlightShape = .circle {
         didSet { notifyCanvasOnly() }
     }
-
     var isSpotlightPinned: Bool = false {
         didSet { notifyChange() }
     }
-
     var spotlightDimAlpha: CGFloat {
         get { AppPreferences.shared.spotlightDimAlpha }
         set {
@@ -158,30 +251,66 @@ final class AppState {
             notifyCanvasOnly()
         }
     }
-
     let spotlightMinRadius: CGFloat = 40.0
     let spotlightMaxRadius: CGFloat = 650.0
 
-    // Drawing elements & Undo/Redo
-    var drawingElements: [DrawElement] = [] {
+    // PLUS: Freeze Screen
+    var isScreenFrozen: Bool = false {
+        didSet { notifyChange() }
+    }
+
+    // PLUS: Live Magnifier
+    var magnifierCenter: CGPoint? = nil {
+        didSet { notifyCanvasOnly() }
+    }
+    var magnifierZoom: CGFloat {
+        get { AppPreferences.shared.magnifierZoom }
+        set {
+            AppPreferences.shared.magnifierZoom = newValue
+            notifyCanvasOnly()
+        }
+    }
+    var isMagnifierPinned: Bool = false {
+        didSet { notifyChange() }
+    }
+
+    // PLUS: Eyedropper hover preview
+    var eyedropperPoint: CGPoint? = nil {
+        didSet { notifyCanvasOnly() }
+    }
+    var eyedropperPreviewColor: NSColor? = nil {
         didSet { notifyCanvasOnly() }
     }
 
-    var redoStack: [DrawElement] = []
+    // PLUS: Presenter HUD (Halo + Click Ripples + Keystrokes)
+    var isPresenterHUDEnabled: Bool = false {
+        didSet {
+            onPresenterHUDToggled?(isPresenterHUDEnabled)
+            notifyChange()
+        }
+    }
+    var presenterMouseScreenPoint: NSPoint = NSEvent.mouseLocation
+    var presenterRipples: [ClickRipple] = []
+    var presenterKeystroke: KeystrokeBadge? = nil
 
-    var currentDrawingElement: DrawElement? {
+    // PLUS: Break Timer
+    var isBreakTimerActive: Bool = false {
+        didSet { notifyChange() }
+    }
+    var breakTimerRemaining: Int = 300 {
         didSet { notifyCanvasOnly() }
     }
-
-    // PRO: Ephemeral laser strokes
-    var laserStrokes: [LaserStroke] = [] {
+    var isBreakTimerPaused: Bool = false {
         didSet { notifyCanvasOnly() }
     }
+    private var breakTimerTick: Timer?
 
-    // PRO: Auto-incrementing numbered step stamp counter
+    // Per-display canvas storage (for real multi-monitor support!)
+    private var canvases: [CGDirectDisplayID: DisplayCanvasData] = [:]
+    var activeDisplayID: CGDirectDisplayID = 0
     var nextStepNumber: Int = 1
 
-    // HUD transient toast notification text
+    // HUD transient toast
     var hudMessage: String? = nil {
         didSet { notifyCanvasOnly() }
     }
@@ -190,6 +319,63 @@ final class AppState {
     var onStateChanged: (() -> Void)?
     var onCanvasNeedsRedraw: (() -> Void)?
     var onProGateBlocked: ((String) -> Void)?
+    var onPlusGateBlocked: ((String) -> Void)?
+    var onRequestFreezeCapture: (() -> Void)?
+    var onRequestMagnifierCapture: (() -> Void)?
+    var onRegionCaptured: ((CGRect, NSScreen) -> Void)?
+    var onPresenterHUDToggled: ((Bool) -> Void)?
+    var onMultiMonitorChanged: (() -> Void)?
+
+    init() {
+        loadPaletteFromPrefs()
+    }
+
+    func canvasData(for displayID: CGDirectDisplayID) -> DisplayCanvasData {
+        if let existing = canvases[displayID] {
+            return existing
+        }
+        let created = DisplayCanvasData()
+        canvases[displayID] = created
+        return created
+    }
+
+    func allCanvasData() -> [DisplayCanvasData] {
+        return Array(canvases.values)
+    }
+
+    var hasAnyDrawings: Bool {
+        canvases.values.contains { !$0.drawingElements.isEmpty }
+    }
+
+    // MARK: - Palette persistence
+
+    func loadPaletteFromPrefs() {
+        let hexes = AppPreferences.shared.customPaletteHex ?? AppTheme.defaultPaletteHex
+        palette = hexes.map { AppTheme.color(fromHex: $0) }
+        if palette.isEmpty {
+            palette = AppTheme.defaultPaletteHex.map { AppTheme.color(fromHex: $0) }
+        }
+    }
+
+    func savePaletteToPrefs() {
+        AppPreferences.shared.customPaletteHex = palette.map { AppTheme.hexString(from: $0) }
+    }
+
+    func resetPaletteToDefaults() {
+        AppPreferences.shared.customPaletteHex = nil
+        loadPaletteFromPrefs()
+        activePaletteIndex = 0
+        notifyChange()
+        showHUD("Paleta restaurada a colores predeterminados")
+    }
+
+    func selectPaletteIndex(_ idx: Int) {
+        guard idx >= 0 && idx < palette.count else { return }
+        activePaletteIndex = idx
+        notifyChange()
+    }
+
+    // MARK: - Feature Gate & Mode Helpers
 
     var isSpotlightVisible: Bool {
         activeTool == .spotlight || isSpotlightPinned
@@ -199,18 +385,49 @@ final class AppState {
         activeTool == .spotlight && !isSpotlightPinned
     }
 
+    var isMagnifierVisible: Bool {
+        activeTool == .magnifier || isMagnifierPinned
+    }
+
     var isDrawingInteractive: Bool {
-        activeTool != .cursor && activeTool != .spotlight && isCanvasVisible
+        switch activeTool {
+        case .cursor, .spotlight, .magnifier:
+            return false
+        default:
+            return isCanvasVisible || activeTool == .regionCapture || activeTool == .pixelRuler || activeTool == .eyedropper || activeTool == .selectMove
+        }
     }
 
     var shouldCaptureCanvasEvents: Bool {
-        isDrawingInteractive || activeTool == .spotlight
+        isDrawingInteractive || activeTool == .spotlight || activeTool == .magnifier || isBreakTimerActive
     }
 
     func selectTool(_ tool: DrawType) {
         if tool.isPro && !LicenseManager.shared.canUseProFeatures {
             onProGateBlocked?("Esta herramienta requiere penScreen PRO.")
             return
+        }
+        if tool.isPlus && !LicenseManager.shared.canUsePlusFeatures {
+            onPlusGateBlocked?("Esta herramienta requiere penScreen PLUS.")
+            return
+        }
+        if tool == .magnifier {
+            onRequestMagnifierCapture?()
+            showHUD("Lupa [PLUS] — Scroll: zoom (\(String(format: "%.1f×", magnifierZoom))) · Clic: fijar · Esc: salir")
+        } else if tool == .text {
+            showHUD("Texto rápido [PLUS] — Haz clic en pantalla y escribe (Enter para confirmar)")
+        } else if tool == .pixelate {
+            showHUD("Censura / Pixelado [PLUS] — Arrastra sobre el área a ocultar")
+        } else if tool == .selectMove {
+            showHUD("Mover objetos [PLUS] — Clic para seleccionar · Arrastra para mover · ⌫ para borrar")
+        } else if tool == .curvedArrow {
+            showHUD("Flecha curva [PLUS] — Arrastra para dibujar")
+        } else if tool == .regionCapture {
+            showHUD("Captura de región [PLUS] — Arrastra el área a capturar")
+        } else if tool == .pixelRuler {
+            showHUD("Regla de píxeles [PLUS] — Arrastra para medir ancho, alto y distancia")
+        } else if tool == .eyedropper {
+            showHUD("Cuentagotas [PLUS] — Haz clic para tomar un color y guardarlo en tu paleta")
         }
         activeTool = tool
     }
@@ -223,6 +440,89 @@ final class AppState {
             activeTool = .spotlight
             showHUD("Punto de enfoque — Scroll: tamaño · Clic: fijar · R: forma")
         }
+    }
+
+    func toggleFreezeScreen() {
+        guard LicenseManager.shared.canUsePlusFeatures else {
+            onPlusGateBlocked?("Congelar pantalla requiere penScreen PLUS.")
+            return
+        }
+        if isScreenFrozen {
+            isScreenFrozen = false
+            for data in canvases.values {
+                data.frozenImage = nil
+            }
+            showHUD("Pantalla descongelada")
+        } else {
+            onRequestFreezeCapture?()
+            isScreenFrozen = true
+            if activeTool == .cursor {
+                activeTool = .pen
+            }
+            showHUD("Pantalla congelada [PLUS] — Anota libremente (pulsa de nuevo para soltar)")
+        }
+    }
+
+    func toggleMagnifier() {
+        if activeTool == .magnifier || isMagnifierPinned {
+            isMagnifierPinned = false
+            for data in canvases.values { data.magnifierSnapshot = nil }
+            activeTool = .cursor
+            showHUD("Lupa desactivada")
+        } else {
+            selectTool(.magnifier)
+        }
+    }
+
+    func togglePresenterHUD() {
+        guard LicenseManager.shared.canUsePlusFeatures else {
+            onPlusGateBlocked?("Los efectos de cursor y teclas requieren penScreen PLUS.")
+            return
+        }
+        isPresenterHUDEnabled.toggle()
+        showHUD(isPresenterHUDEnabled ? "Efectos de presentación [PLUS] activados" : "Efectos de presentación desactivados")
+    }
+
+    func toggleBreakTimer() {
+        guard LicenseManager.shared.canUsePlusFeatures else {
+            onPlusGateBlocked?("El temporizador de pausa requiere penScreen PLUS.")
+            return
+        }
+        if isBreakTimerActive {
+            stopBreakTimer()
+            showHUD("Temporizador cerrado")
+        } else {
+            breakTimerRemaining = AppPreferences.shared.breakTimerMinutes * 60
+            isBreakTimerPaused = false
+            isBreakTimerActive = true
+            breakTimerTick?.invalidate()
+            breakTimerTick = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                guard let self = self, self.isBreakTimerActive, !self.isBreakTimerPaused else { return }
+                if self.breakTimerRemaining > 0 {
+                    self.breakTimerRemaining -= 1
+                }
+            }
+        }
+    }
+
+    func stopBreakTimer() {
+        breakTimerTick?.invalidate()
+        breakTimerTick = nil
+        isBreakTimerActive = false
+        isBreakTimerPaused = false
+    }
+
+    func adjustBreakTimer(minutesDelta: Int) {
+        breakTimerRemaining = max(10, min(180 * 60, breakTimerRemaining + minutesDelta * 60))
+    }
+
+    func toggleShapeFilled() {
+        guard LicenseManager.shared.canUsePlusFeatures else {
+            onPlusGateBlocked?("El relleno translúcido requiere penScreen PLUS.")
+            return
+        }
+        isShapeFilled.toggle()
+        showHUD(isShapeFilled ? "Relleno translúcido [PLUS] activo" : "Figuras sin relleno")
     }
 
     func cycleBoardMode() {
@@ -239,8 +539,7 @@ final class AppState {
 
     func cycleBrushSize() {
         let idx = AppTheme.brushSizes.firstIndex(of: brushSize) ?? 1
-        let next = (idx + 1) % AppTheme.brushSizes.count
-        brushSize = AppTheme.brushSizes[next]
+        brushSize = AppTheme.brushSizes[(idx + 1) % AppTheme.brushSizes.count]
         showHUD("Grosor: \(Int(brushSize)) px")
     }
 
@@ -265,43 +564,68 @@ final class AppState {
         spotlightDimAlpha = max(0.25, min(0.92, spotlightDimAlpha + delta))
     }
 
-    func commitElement(_ element: DrawElement) {
-        redoStack.removeAll()
-        drawingElements.append(element)
+    func adjustMagnifierZoom(by delta: CGFloat) {
+        magnifierZoom = max(1.5, min(6.0, magnifierZoom + delta))
+    }
+
+    func commitElement(_ element: DrawElement, on displayID: CGDirectDisplayID) {
+        let data = canvasData(for: displayID)
+        data.redoStack.removeAll()
+        data.drawingElements.append(element)
+        activeDisplayID = displayID
+        notifyChange()
+    }
+
+    func clearSelection() {
+        for data in canvases.values {
+            data.selectedElementIndex = nil
+        }
     }
 
     func clearCanvas() {
-        drawingElements.removeAll()
-        redoStack.removeAll()
-        currentDrawingElement = nil
-        laserStrokes.removeAll()
+        for data in canvases.values {
+            data.drawingElements.removeAll()
+            data.redoStack.removeAll()
+            data.currentDrawingElement = nil
+            data.laserStrokes.removeAll()
+            data.selectedElementIndex = nil
+            data.rulerPoints.removeAll()
+            data.regionSelectionRect = nil
+        }
         nextStepNumber = 1
+        notifyChange()
         showHUD("Pantalla limpiada")
     }
 
     func undo() {
-        if currentDrawingElement != nil {
-            currentDrawingElement = nil
+        let data = canvasData(for: activeDisplayID)
+        if data.currentDrawingElement != nil {
+            data.currentDrawingElement = nil
+            notifyCanvasOnly()
             return
         }
-        if let last = drawingElements.popLast() {
-            redoStack.append(last)
+        if let last = data.drawingElements.popLast() {
+            data.redoStack.append(last)
+            data.selectedElementIndex = nil
             if last.type == .stepStamp, let n = last.stampNumber {
                 nextStepNumber = max(1, n)
             }
+            notifyChange()
         }
     }
 
     func redo() {
-        if let restored = redoStack.popLast() {
-            drawingElements.append(restored)
+        let data = canvasData(for: activeDisplayID)
+        if let restored = data.redoStack.popLast() {
+            data.drawingElements.append(restored)
             if restored.type == .stepStamp, let n = restored.stampNumber {
                 nextStepNumber = max(nextStepNumber, n + 1)
             }
+            notifyChange()
         }
     }
 
-    func showHUD(_ message: String, duration: TimeInterval = 1.9) {
+    func showHUD(_ message: String, duration: TimeInterval = 2.0) {
         hudTimer?.invalidate()
         hudMessage = message
         hudTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
@@ -313,12 +637,12 @@ final class AppState {
         notifyChange()
     }
 
-    private func notifyChange() {
+    func notifyChange() {
         onStateChanged?()
         onCanvasNeedsRedraw?()
     }
 
-    private func notifyCanvasOnly() {
+    func notifyCanvasOnly() {
         onCanvasNeedsRedraw?()
     }
 }

@@ -1,9 +1,43 @@
 import Cocoa
 
+enum ExpandableSection: CaseIterable {
+    case pro
+    case plusTop5
+    case plusPresent
+    case plusAnnotate
+    case plusProductive
+
+    var label: String {
+        switch self {
+        case .pro: return "PRO"
+        case .plusTop5: return "Top 5"
+        case .plusPresent: return "Pres."
+        case .plusAnnotate: return "Anot."
+        case .plusProductive: return "Prod."
+        }
+    }
+
+    var tooltip: String {
+        switch self {
+        case .pro: return "Desplegar herramientas PRO"
+        case .plusTop5: return "Desplegar Top 5 destacadas [PLUS]"
+        case .plusPresent: return "Desplegar Bloque 1: Presentación [PLUS]"
+        case .plusAnnotate: return "Desplegar Bloque 2: Anotación [PLUS]"
+        case .plusProductive: return "Desplegar Bloque 3: Productividad [PLUS]"
+        }
+    }
+
+    var badgeText: String {
+        self == .pro ? "PRO" : "PLUS"
+    }
+
+    var isPlus: Bool {
+        self != .pro
+    }
+}
+
 final class ToolbarWindow: NSWindow {
-    static let toolbarWidth: CGFloat = 108.0
-    static let collapsedHeight: CGFloat = 556.0
-    static let expandedExtraHeight: CGFloat = 76.0
+    static let toolbarWidth: CGFloat = 114.0
 
     let toolbarView: ToolbarContainerView
     private let state: AppState
@@ -13,10 +47,12 @@ final class ToolbarWindow: NSWindow {
     var onOpenSettings: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
     var onMinimizePanel: (() -> Void)?
+    var onToggleMultiMonitor: (() -> Void)?
 
     init(state: AppState, screen: NSScreen) {
         self.state = state
-        let initialHeight = ToolbarWindow.collapsedHeight
+        self.toolbarView = ToolbarContainerView(state: state, frame: NSRect(x: 0, y: 0, width: ToolbarWindow.toolbarWidth, height: 500))
+        let initialHeight = toolbarView.requiredHeight()
 
         var origin: NSPoint
         if let saved = AppPreferences.shared.savedToolbarOrigin {
@@ -30,13 +66,13 @@ final class ToolbarWindow: NSWindow {
                 origin = saved
             }
         } else {
-            let x = screen.visibleFrame.maxX - ToolbarWindow.toolbarWidth - 32.0
-            let y = max(screen.visibleFrame.minY + 32.0, screen.visibleFrame.maxY - initialHeight - 72.0)
+            let x = screen.visibleFrame.maxX - ToolbarWindow.toolbarWidth - 28.0
+            let y = max(screen.visibleFrame.minY + 32.0, screen.visibleFrame.maxY - initialHeight - 64.0)
             origin = NSPoint(x: x, y: y)
         }
 
         let frame = NSRect(origin: origin, size: NSSize(width: ToolbarWindow.toolbarWidth, height: initialHeight))
-        self.toolbarView = ToolbarContainerView(state: state, frame: NSRect(origin: .zero, size: frame.size))
+        self.toolbarView.frame = NSRect(origin: .zero, size: frame.size)
 
         super.init(
             contentRect: frame,
@@ -53,23 +89,16 @@ final class ToolbarWindow: NSWindow {
         self.isMovableByWindowBackground = false
         self.contentView = toolbarView
 
-        self.toolbarView.onDragStart = { [weak self] screenPoint in
-            self?.beginDrag(at: screenPoint)
-        }
-        self.toolbarView.onDragMove = { [weak self] screenPoint in
-            self?.updateDrag(to: screenPoint)
-        }
-        self.toolbarView.onDragEnd = { [weak self] in
-            self?.endDrag()
-        }
-        self.toolbarView.onOpenSettings = { [weak self] in
-            self?.onOpenSettings?()
-        }
-        self.toolbarView.onCaptureScreenshot = { [weak self] in
-            self?.onCaptureScreenshot?()
-        }
-        self.toolbarView.onMinimizePanel = { [weak self] in
-            self?.onMinimizePanel?()
+        self.toolbarView.onDragStart = { [weak self] pt in self?.beginDrag(at: pt) }
+        self.toolbarView.onDragMove = { [weak self] pt in self?.updateDrag(to: pt) }
+        self.toolbarView.onDragEnd = { [weak self] in self?.endDrag() }
+        self.toolbarView.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        self.toolbarView.onCaptureScreenshot = { [weak self] in self?.onCaptureScreenshot?() }
+        self.toolbarView.onMinimizePanel = { [weak self] in self?.onMinimizePanel?() }
+        self.toolbarView.onToggleMultiMonitor = { [weak self] in self?.onToggleMultiMonitor?() }
+        self.toolbarView.onLayoutHeightChanged = { [weak self] in
+            guard let self = self else { return }
+            self.resizeToFitContent()
         }
     }
 
@@ -82,37 +111,44 @@ final class ToolbarWindow: NSWindow {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
+            if state.isBreakTimerActive { state.stopBreakTimer(); return }
             state.isSpotlightPinned = false
+            state.isMagnifierPinned = false
             state.activeTool = .cursor
             return
         }
         if state.isSpotlightVisible {
             if event.keyCode == 126 || event.charactersIgnoringModifiers == "+" || event.charactersIgnoringModifiers == "=" {
-                state.adjustSpotlightRadius(by: 20.0)
-                return
+                state.adjustSpotlightRadius(by: 20.0); return
             }
             if event.keyCode == 125 || event.charactersIgnoringModifiers == "-" {
-                state.adjustSpotlightRadius(by: -20.0)
-                return
+                state.adjustSpotlightRadius(by: -20.0); return
             }
             if event.charactersIgnoringModifiers?.lowercased() == "r" {
-                state.spotlightShape = state.spotlightShape.toggled
-                return
+                state.spotlightShape = state.spotlightShape.toggled; return
             }
         }
         super.keyDown(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if state.isSpotlightVisible {
-            let rawDelta: CGFloat
-            if event.hasPreciseScrollingDeltas {
-                rawDelta = event.scrollingDeltaY * 1.5
-            } else {
-                let step = (event.scrollingDeltaY != 0) ? event.scrollingDeltaY : event.deltaY
-                rawDelta = step * 14.0
+        let rawDelta: CGFloat
+        if event.hasPreciseScrollingDeltas {
+            rawDelta = event.scrollingDeltaY * 1.5
+        } else {
+            let step = (event.scrollingDeltaY != 0) ? event.scrollingDeltaY : event.deltaY
+            rawDelta = step * 14.0
+        }
+        if rawDelta != 0 {
+            if state.isBreakTimerActive {
+                state.adjustBreakTimer(minutesDelta: rawDelta > 0 ? 1 : -1)
+                return
             }
-            if rawDelta != 0 {
+            if state.isMagnifierVisible {
+                state.adjustMagnifierZoom(by: rawDelta > 0 ? 0.25 : -0.25)
+                return
+            }
+            if state.isSpotlightVisible {
                 if event.modifierFlags.contains(.option) {
                     state.adjustSpotlightDim(by: rawDelta * 0.0025)
                 } else {
@@ -125,7 +161,16 @@ final class ToolbarWindow: NSWindow {
     }
 
     func syncWithState(_ state: AppState) {
-        let desiredHeight = ToolbarWindow.collapsedHeight + (state.isColorTrayExpanded ? ToolbarWindow.expandedExtraHeight : 0.0)
+        resizeToFitContent()
+        toolbarView.refreshFromState()
+    }
+
+    func toggleSection(_ section: ExpandableSection) {
+        toolbarView.toggleSection(section)
+    }
+
+    private func resizeToFitContent() {
+        let desiredHeight = toolbarView.requiredHeight()
         if abs(self.frame.height - desiredHeight) > 0.5 {
             let topY = self.frame.maxY
             var newOriginY = topY - desiredHeight
@@ -136,30 +181,22 @@ final class ToolbarWindow: NSWindow {
             self.setFrame(newFrame, display: true, animate: false)
             self.toolbarView.frame = NSRect(origin: .zero, size: newFrame.size)
         }
-        self.toolbarView.refreshFromState()
+        self.toolbarView.layoutSubviewsNow()
     }
 
     private func beginDrag(at screenPoint: NSPoint) {
-        dragGrabOffset = NSPoint(
-            x: screenPoint.x - frame.origin.x,
-            y: screenPoint.y - frame.origin.y
-        )
+        dragGrabOffset = NSPoint(x: screenPoint.x - frame.origin.x, y: screenPoint.y - frame.origin.y)
     }
 
     private func updateDrag(to screenPoint: NSPoint) {
         guard let offset = dragGrabOffset else { return }
         let previousScreen = self.screen
-        var newOrigin = NSPoint(
-            x: screenPoint.x - offset.x,
-            y: screenPoint.y - offset.y
-        )
-
+        var newOrigin = NSPoint(x: screenPoint.x - offset.x, y: screenPoint.y - offset.y)
         let allScreensRect = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
         if !allScreensRect.isNull {
             newOrigin.x = max(allScreensRect.minX, min(newOrigin.x, allScreensRect.maxX - frame.width))
             newOrigin.y = max(allScreensRect.minY, min(newOrigin.y, allScreensRect.maxY - frame.height))
         }
-
         self.setFrameOrigin(newOrigin)
         if self.screen != previousScreen {
             onScreenChanged?(self.screen)
@@ -174,7 +211,13 @@ final class ToolbarWindow: NSWindow {
     }
 }
 
-// MARK: - Custom CoreGraphics Icon Kinds
+// MARK: - Icon & Badge Types
+
+enum BadgeStyle {
+    case none
+    case pro
+    case plus
+}
 
 enum ToolbarIconKind {
     case symbol(String)
@@ -186,10 +229,23 @@ enum ToolbarIconKind {
     case laser
     case stepStamp
     case whiteboard
+    case textTool
+    case pixelate
+    case selectMove
+    case curvedArrow
+    case shapeFill
+    case freeze
+    case magnifier
+    case presenterHUD
+    case breakTimer
+    case regionCapture
+    case multiMonitor
+    case pixelRuler
+    case eyedropper
     case brushDot
 }
 
-// MARK: - 2-Column Floating Toolbar Container
+// MARK: - Collapsible 2-Column Floating Toolbar Container
 
 final class ToolbarContainerView: NSView {
     private let state: AppState
@@ -199,10 +255,14 @@ final class ToolbarContainerView: NSView {
     var onOpenSettings: (() -> Void)?
     var onCaptureScreenshot: (() -> Void)?
     var onMinimizePanel: (() -> Void)?
+    var onToggleMultiMonitor: (() -> Void)?
+    var onLayoutHeightChanged: (() -> Void)?
+
+    private var expandedSection: ExpandableSection? = nil
 
     private var dragHandle: DragHandleView!
 
-    // Basic tools
+    // Basic controls (always visible)
     private var visibilityButton: ToolbarIconButton!
     private var cursorButton: ToolbarIconButton!
     private var penButton: ToolbarIconButton!
@@ -214,13 +274,43 @@ final class ToolbarContainerView: NSView {
     private var spotlightButton: ToolbarIconButton!
     private var undoButton: ToolbarIconButton!
 
-    // PRO tools (with PRO badge)
+    // Accordion section headers
+    private var sectionHeaders: [ExpandableSection: CollapsibleSectionHeaderView] = [:]
+
+    // PRO section buttons
     private var arrowButton: ToolbarIconButton!
     private var highlighterButton: ToolbarIconButton!
     private var laserButton: ToolbarIconButton!
     private var stepStampButton: ToolbarIconButton!
     private var whiteboardButton: ToolbarIconButton!
     private var screenshotButton: ToolbarIconButton!
+
+    // PLUS — Top 5 section buttons
+    private var top5TextButton: ToolbarIconButton!
+    private var top5PixelateButton: ToolbarIconButton!
+    private var top5FreezeButton: ToolbarIconButton!
+    private var top5MagnifierButton: ToolbarIconButton!
+    private var top5RegionButton: ToolbarIconButton!
+    private var top5PresenterButton: ToolbarIconButton!
+
+    // PLUS — Block 1: Presentation
+    private var presFreezeButton: ToolbarIconButton!
+    private var presMagnifierButton: ToolbarIconButton!
+    private var presHUDButton: ToolbarIconButton!
+    private var presTimerButton: ToolbarIconButton!
+
+    // PLUS — Block 2: Annotation
+    private var annotTextButton: ToolbarIconButton!
+    private var annotPixelateButton: ToolbarIconButton!
+    private var annotMoveButton: ToolbarIconButton!
+    private var annotCurvedArrowButton: ToolbarIconButton!
+    private var annotFillButton: ToolbarIconButton!
+
+    // PLUS — Block 3: Productivity
+    private var prodRegionButton: ToolbarIconButton!
+    private var prodMultiMonButton: ToolbarIconButton!
+    private var prodRulerButton: ToolbarIconButton!
+    private var prodEyedropperButton: ToolbarIconButton!
 
     // Style & Actions
     private var brushSizeButton: ToolbarIconButton!
@@ -230,7 +320,6 @@ final class ToolbarContainerView: NSView {
     private var settingsButton: ToolbarIconButton!
     private var exitButton: ExitCapButton!
 
-    private var proHeaderView: ProSectionHeaderView!
     private var dividers: [DividerView] = []
 
     init(state: AppState, frame: NSRect) {
@@ -247,6 +336,55 @@ final class ToolbarContainerView: NSView {
     override var isFlipped: Bool { return true }
     override var isOpaque: Bool { return false }
 
+    func toggleSection(_ section: ExpandableSection) {
+        expandedSection = (expandedSection == section) ? nil : section
+        refreshFromState()
+        onLayoutHeightChanged?()
+    }
+
+    private func buttons(for section: ExpandableSection) -> [ToolbarIconButton] {
+        switch section {
+        case .pro:
+            return [arrowButton, highlighterButton, laserButton, stepStampButton, whiteboardButton, screenshotButton]
+        case .plusTop5:
+            return [top5TextButton, top5PixelateButton, top5FreezeButton, top5MagnifierButton, top5RegionButton, top5PresenterButton]
+        case .plusPresent:
+            return [presFreezeButton, presMagnifierButton, presHUDButton, presTimerButton]
+        case .plusAnnotate:
+            return [annotTextButton, annotPixelateButton, annotMoveButton, annotCurvedArrowButton, annotFillButton]
+        case .plusProductive:
+            return [prodRegionButton, prodMultiMonButton, prodRulerButton, prodEyedropperButton]
+        }
+    }
+
+    func requiredHeight() -> CGFloat {
+        let rowStep: CGFloat = 40.0
+        var h: CGFloat = 30.0 + 4.0      // Drag handle
+        h += rowStep + 2.0               // Visibility | Cursor
+        h += 7.0                         // Divider 0
+        h += 4.0 * rowStep               // Basic 4 rows
+        h += 4.0
+
+        // 5 collapsible section headers + expanded section rows
+        for section in ExpandableSection.allCases {
+            h += 24.0
+            if expandedSection == section {
+                let count = buttons(for: section).count
+                let rows = ceil(CGFloat(count) / 2.0)
+                h += rows * rowStep + 4.0
+            }
+        }
+
+        h += 7.0                         // Divider 1
+        h += rowStep                     // Brush | Palette
+        if state.isColorTrayExpanded {
+            h += 72.0
+        }
+        h += rowStep + 4.0               // Clear | Settings
+        h += 34.0                        // Exit cap
+        return h
+    }
+
     private func buildControls() {
         dragHandle = DragHandleView(frame: .zero)
         dragHandle.toolTip = "Arrastrar barra (botón − para ocultar panel)"
@@ -256,87 +394,80 @@ final class ToolbarContainerView: NSView {
         dragHandle.onMinimize = { [weak self] in self?.onMinimizePanel?() }
         addSubview(dragHandle)
 
-        // Basic controls
-        visibilityButton = makeButton(icon: .symbol("eye"), tooltip: "Mostrar / Ocultar (⌃⌥V)") { [weak self] in
-            self?.state.toggleVisibility()
-        }
-        cursorButton = makeButton(icon: .symbol("cursorarrow"), tooltip: "Cursor / Interactuar (⌃⌥1)") { [weak self] in
-            self?.state.selectTool(.cursor)
-        }
-        penButton = makeButton(icon: .symbol("pencil"), tooltip: "Lápiz (⌃⌥2)") { [weak self] in
-            self?.state.selectTool(.pen)
-        }
-        lineButton = makeButton(icon: .symbol("line.diagonal"), tooltip: "Línea (⌃⌥3 · Shift: 45°)") { [weak self] in
-            self?.state.selectTool(.line)
-        }
-        rectButton = makeButton(icon: .symbol("rectangle"), tooltip: "Rectángulo (⌃⌥4 · Shift: cuadrado)") { [weak self] in
-            self?.state.selectTool(.rect)
-        }
-        circleButton = makeButton(icon: .symbol("circle"), tooltip: "Círculo (⌃⌥5)") { [weak self] in
-            self?.state.selectTool(.circle)
-        }
-        dashedButton = makeButton(icon: .dashedLine, tooltip: "Sólida / Punteada (⌃⌥D)") { [weak self] in
-            self?.state.toggleDashed()
-        }
-        eraserButton = makeButton(icon: .eraser, tooltip: "Borrador (⌃⌥6)") { [weak self] in
-            self?.state.selectTool(.eraser)
-        }
-        spotlightButton = makeButton(icon: .spotlight, tooltip: "Punto de enfoque (⌃⌥7 · Scroll: tamaño · Clic: fijar)") { [weak self] in
-            self?.state.toggleSpotlight()
-        }
-        undoButton = makeButton(icon: .symbol("arrow.uturn.backward"), tooltip: "Deshacer (⌃⌥Z)") { [weak self] in
-            self?.state.undo()
+        // Basic
+        visibilityButton = makeButton(icon: .symbol("eye"), tooltip: "Mostrar / Ocultar (⌃⌥V)") { [weak self] in self?.state.toggleVisibility() }
+        cursorButton = makeButton(icon: .symbol("cursorarrow"), tooltip: "Cursor / Interactuar (⌃⌥1)") { [weak self] in self?.state.selectTool(.cursor) }
+        penButton = makeButton(icon: .symbol("pencil"), tooltip: "Lápiz (⌃⌥2)") { [weak self] in self?.state.selectTool(.pen) }
+        lineButton = makeButton(icon: .symbol("line.diagonal"), tooltip: "Línea (⌃⌥3 · Shift: 45°)") { [weak self] in self?.state.selectTool(.line) }
+        rectButton = makeButton(icon: .symbol("rectangle"), tooltip: "Rectángulo (⌃⌥4 · Shift: cuadrado)") { [weak self] in self?.state.selectTool(.rect) }
+        circleButton = makeButton(icon: .symbol("circle"), tooltip: "Círculo (⌃⌥5)") { [weak self] in self?.state.selectTool(.circle) }
+        dashedButton = makeButton(icon: .dashedLine, tooltip: "Sólida / Punteada (⌃⌥D)") { [weak self] in self?.state.toggleDashed() }
+        eraserButton = makeButton(icon: .eraser, tooltip: "Borrador (⌃⌥6)") { [weak self] in self?.state.selectTool(.eraser) }
+        spotlightButton = makeButton(icon: .spotlight, tooltip: "Punto de enfoque (⌃⌥7 · Scroll: tamaño · Clic: fijar)") { [weak self] in self?.state.toggleSpotlight() }
+        undoButton = makeButton(icon: .symbol("arrow.uturn.backward"), tooltip: "Deshacer (⌃⌥Z)") { [weak self] in self?.state.undo() }
+
+        // Collapsible Headers
+        for section in ExpandableSection.allCases {
+            let hdr = CollapsibleSectionHeaderView(section: section) { [weak self] in
+                self?.toggleSection(section)
+            }
+            sectionHeaders[section] = hdr
+            addSubview(hdr)
         }
 
-        // PRO section header + buttons
-        proHeaderView = ProSectionHeaderView(frame: .zero)
-        addSubview(proHeaderView)
+        // PRO section
+        arrowButton = makeButton(icon: .arrow, tooltip: "Flecha [PRO] (Shift: 45°)", badge: .pro) { [weak self] in self?.state.selectTool(.arrow) }
+        highlighterButton = makeButton(icon: .highlighter, tooltip: "Resaltador translúcido [PRO]", badge: .pro) { [weak self] in self?.state.selectTool(.highlighter) }
+        laserButton = makeButton(icon: .laser, tooltip: "Puntero láser efímero [PRO]", badge: .pro) { [weak self] in self?.state.selectTool(.laser) }
+        stepStampButton = makeButton(icon: .stepStamp, tooltip: "Sellos numerados ① ② ③ [PRO]", badge: .pro) { [weak self] in self?.state.selectTool(.stepStamp) }
+        whiteboardButton = makeButton(icon: .whiteboard, tooltip: "Pizarra instantánea [PRO]", badge: .pro) { [weak self] in self?.state.cycleBoardMode() }
+        screenshotButton = makeButton(icon: .symbol("camera"), tooltip: "Captura pantalla completa [PRO]", badge: .pro) { [weak self] in self?.onCaptureScreenshot?() }
 
-        arrowButton = makeButton(icon: .arrow, tooltip: "Flecha [PRO] (Shift: 45°)", isPro: true) { [weak self] in
-            self?.state.selectTool(.arrow)
-        }
-        highlighterButton = makeButton(icon: .highlighter, tooltip: "Resaltador translúcido [PRO]", isPro: true) { [weak self] in
-            self?.state.selectTool(.highlighter)
-        }
-        laserButton = makeButton(icon: .laser, tooltip: "Puntero láser efímero [PRO]", isPro: true) { [weak self] in
-            self?.state.selectTool(.laser)
-        }
-        stepStampButton = makeButton(icon: .stepStamp, tooltip: "Sellos numerados ① ② ③ [PRO]", isPro: true) { [weak self] in
-            self?.state.selectTool(.stepStamp)
-        }
-        whiteboardButton = makeButton(icon: .whiteboard, tooltip: "Pizarra instantánea [PRO]", isPro: true) { [weak self] in
-            self?.state.cycleBoardMode()
-        }
-        screenshotButton = makeButton(icon: .symbol("camera"), tooltip: "Captura rápida con anotaciones [PRO]", isPro: true) { [weak self] in
-            self?.onCaptureScreenshot?()
-        }
+        // PLUS — Top 5 Destacadas
+        top5TextButton = makeButton(icon: .textTool, tooltip: "Texto rápido en pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.text) }
+        top5PixelateButton = makeButton(icon: .pixelate, tooltip: "Censura / Pixelado [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.pixelate) }
+        top5FreezeButton = makeButton(icon: .freeze, tooltip: "Congelar pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.toggleFreezeScreen() }
+        top5MagnifierButton = makeButton(icon: .magnifier, tooltip: "Lupa / Zoom en vivo [PLUS]", badge: .plus) { [weak self] in self?.state.toggleMagnifier() }
+        top5RegionButton = makeButton(icon: .regionCapture, tooltip: "Captura de región seleccionada [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.regionCapture) }
+        top5PresenterButton = makeButton(icon: .presenterHUD, tooltip: "Efectos cursor / clics / teclas [PLUS]", badge: .plus) { [weak self] in self?.state.togglePresenterHUD() }
+
+        // PLUS — Block 1: Presentation
+        presFreezeButton = makeButton(icon: .freeze, tooltip: "Congelar pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.toggleFreezeScreen() }
+        presMagnifierButton = makeButton(icon: .magnifier, tooltip: "Lupa / Zoom (Scroll: zoom · Clic: fijar) [PLUS]", badge: .plus) { [weak self] in self?.state.toggleMagnifier() }
+        presHUDButton = makeButton(icon: .presenterHUD, tooltip: "Halo de cursor, ondas de clic y teclas [PLUS]", badge: .plus) { [weak self] in self?.state.togglePresenterHUD() }
+        presTimerButton = makeButton(icon: .breakTimer, tooltip: "Temporizador de pausa en pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.toggleBreakTimer() }
+
+        // PLUS — Block 2: Annotation
+        annotTextButton = makeButton(icon: .textTool, tooltip: "Texto rápido en pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.text) }
+        annotPixelateButton = makeButton(icon: .pixelate, tooltip: "Censura / Pixelado rápido [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.pixelate) }
+        annotMoveButton = makeButton(icon: .selectMove, tooltip: "Seleccionar y mover objetos [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.selectMove) }
+        annotCurvedArrowButton = makeButton(icon: .curvedArrow, tooltip: "Flecha curva [PLUS] (Shift invierte curva)", badge: .plus) { [weak self] in self?.state.selectTool(.curvedArrow) }
+        annotFillButton = makeButton(icon: .shapeFill, tooltip: "Relleno translúcido en figuras [PLUS]", badge: .plus) { [weak self] in self?.state.toggleShapeFilled() }
+
+        // PLUS — Block 3: Productivity
+        prodRegionButton = makeButton(icon: .regionCapture, tooltip: "Captura de región seleccionada [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.regionCapture) }
+        prodMultiMonButton = makeButton(icon: .multiMonitor, tooltip: "Multi-monitor simultáneo [PLUS]", badge: .plus) { [weak self] in self?.onToggleMultiMonitor?() }
+        prodRulerButton = makeButton(icon: .pixelRuler, tooltip: "Regla / Medidor de píxeles [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.pixelRuler) }
+        prodEyedropperButton = makeButton(icon: .eyedropper, tooltip: "Cuentagotas (guarda color en paleta) [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.eyedropper) }
 
         // Style & Actions
-        brushSizeButton = makeButton(icon: .brushDot, tooltip: "Grosor de pincel (⌃⌥B)") { [weak self] in
-            self?.state.cycleBrushSize()
-        }
+        brushSizeButton = makeButton(icon: .brushDot, tooltip: "Grosor de pincel (⌃⌥B)") { [weak self] in self?.state.cycleBrushSize() }
         paletteButton = makeButton(icon: .symbol("paintpalette"), tooltip: "Paleta de colores") { [weak self] in
             self?.state.isColorTrayExpanded.toggle()
         }
 
-        colorTrayView = ColorTrayView(colors: AppTheme.palette) { [weak self] color in
-            self?.state.activeColor = color
+        colorTrayView = ColorTrayView(state: state) { [weak self] idx in
+            self?.state.selectPaletteIndex(idx)
             self?.state.isColorTrayExpanded = false
         }
         addSubview(colorTrayView)
 
-        clearButton = makeButton(icon: .symbol("trash"), tooltip: "Limpiar pantalla (⌃⌥C)") { [weak self] in
-            self?.state.clearCanvas()
-        }
-        settingsButton = makeButton(icon: .symbol("gearshape"), tooltip: "Ajustes y Licencia PRO (⌃⌥,)") { [weak self] in
-            self?.onOpenSettings?()
-        }
+        clearButton = makeButton(icon: .symbol("trash"), tooltip: "Limpiar pantalla (⌃⌥C)") { [weak self] in self?.state.clearCanvas() }
+        settingsButton = makeButton(icon: .symbol("gearshape"), tooltip: "Ajustes, Plus y Licencia (⌃⌥,)") { [weak self] in self?.onOpenSettings?() }
 
         exitButton = ExitCapButton(frame: .zero)
         exitButton.toolTip = "Salir de penScreen (⌘Q)"
-        exitButton.onClick = {
-            NSApp.terminate(nil)
-        }
+        exitButton.onClick = { NSApp.terminate(nil) }
         addSubview(exitButton)
 
         for _ in 0..<2 {
@@ -346,65 +477,78 @@ final class ToolbarContainerView: NSView {
         }
     }
 
-    private func makeButton(icon: ToolbarIconKind, tooltip: String, isPro: Bool = false, action: @escaping () -> Void) -> ToolbarIconButton {
-        let btn = ToolbarIconButton(iconKind: icon, isProBadge: isPro, onClick: action)
+    private func makeButton(icon: ToolbarIconKind, tooltip: String, badge: BadgeStyle = .none, action: @escaping () -> Void) -> ToolbarIconButton {
+        let btn = ToolbarIconButton(iconKind: icon, badgeStyle: badge, onClick: action)
         btn.toolTip = tooltip
         addSubview(btn)
         return btn
     }
 
     func refreshFromState() {
+        // Basic
         visibilityButton.iconKind = .symbol(state.isCanvasVisible ? "eye" : "eye.slash")
         visibilityButton.tintColor = state.isCanvasVisible ? AppTheme.accent : NSColor.gray
         visibilityButton.isActive = false
 
-        cursorButton.isActive = (state.activeTool == .cursor)
-        cursorButton.tintColor = cursorButton.isActive ? AppTheme.accent : AppTheme.iconInactive
-
-        penButton.isActive = (state.activeTool == .pen)
-        penButton.tintColor = penButton.isActive ? AppTheme.accent : AppTheme.iconInactive
-
-        lineButton.isActive = (state.activeTool == .line)
-        lineButton.tintColor = lineButton.isActive ? AppTheme.accent : AppTheme.iconInactive
-
-        rectButton.isActive = (state.activeTool == .rect)
-        rectButton.tintColor = rectButton.isActive ? AppTheme.accent : AppTheme.iconInactive
-
-        circleButton.isActive = (state.activeTool == .circle)
-        circleButton.tintColor = circleButton.isActive ? AppTheme.accent : AppTheme.iconInactive
-
-        dashedButton.isActive = state.isDashed
-        dashedButton.tintColor = state.isDashed ? AppTheme.accent : AppTheme.iconInactive
-        dashedButton.toolTip = state.isDashed ? "Línea punteada activa (⌃⌥D)" : "Línea sólida activa (⌃⌥D)"
-
-        eraserButton.isActive = (state.activeTool == .eraser)
-        eraserButton.tintColor = eraserButton.isActive ? AppTheme.accent : AppTheme.iconInactive
+        setBasicButton(cursorButton, active: state.activeTool == .cursor)
+        setBasicButton(penButton, active: state.activeTool == .pen)
+        setBasicButton(lineButton, active: state.activeTool == .line)
+        setBasicButton(rectButton, active: state.activeTool == .rect)
+        setBasicButton(circleButton, active: state.activeTool == .circle)
+        setBasicButton(dashedButton, active: state.isDashed)
+        setBasicButton(eraserButton, active: state.activeTool == .eraser)
 
         spotlightButton.isActive = state.isSpotlightVisible
         spotlightButton.tintColor = state.isSpotlightPinned ? AppTheme.proGold : (spotlightButton.isActive ? AppTheme.accent : AppTheme.iconInactive)
 
         undoButton.isActive = false
-        undoButton.tintColor = state.drawingElements.isEmpty ? NSColor.white.withAlphaComponent(0.32) : AppTheme.iconInactive
+        undoButton.tintColor = state.hasAnyDrawings ? AppTheme.iconInactive : NSColor.white.withAlphaComponent(0.32)
 
-        // PRO buttons
-        arrowButton.isActive = (state.activeTool == .arrow)
-        arrowButton.tintColor = arrowButton.isActive ? AppTheme.proGold : AppTheme.iconInactive
+        // Headers
+        for (section, header) in sectionHeaders {
+            header.isExpanded = (expandedSection == section)
+            header.hasActiveToolInside = sectionHasActiveFeature(section)
+        }
 
-        highlighterButton.isActive = (state.activeTool == .highlighter)
-        highlighterButton.tintColor = highlighterButton.isActive ? AppTheme.proGold : AppTheme.iconInactive
-
-        laserButton.isActive = (state.activeTool == .laser)
-        laserButton.tintColor = laserButton.isActive ? AppTheme.proGold : AppTheme.iconInactive
-
-        stepStampButton.isActive = (state.activeTool == .stepStamp)
-        stepStampButton.tintColor = stepStampButton.isActive ? AppTheme.proGold : AppTheme.iconInactive
-
-        whiteboardButton.isActive = (state.boardMode != .transparent)
-        whiteboardButton.tintColor = whiteboardButton.isActive ? AppTheme.proGold : AppTheme.iconInactive
+        // PRO
+        setProButton(arrowButton, active: state.activeTool == .arrow)
+        setProButton(highlighterButton, active: state.activeTool == .highlighter)
+        setProButton(laserButton, active: state.activeTool == .laser)
+        setProButton(stepStampButton, active: state.activeTool == .stepStamp)
+        setProButton(whiteboardButton, active: state.boardMode != .transparent)
         whiteboardButton.toolTip = "Pizarra: \(state.boardMode.displayName) [PRO]"
+        setProButton(screenshotButton, active: false)
 
-        screenshotButton.isActive = false
-        screenshotButton.tintColor = AppTheme.iconInactive
+        // PLUS
+        let textActive = (state.activeTool == .text)
+        let pixActive = (state.activeTool == .pixelate)
+        let freezeActive = state.isScreenFrozen
+        let magActive = state.isMagnifierVisible
+        let regActive = (state.activeTool == .regionCapture)
+        let hudActive = state.isPresenterHUDEnabled
+
+        setPlusButton(top5TextButton, active: textActive)
+        setPlusButton(top5PixelateButton, active: pixActive)
+        setPlusButton(top5FreezeButton, active: freezeActive)
+        setPlusButton(top5MagnifierButton, active: magActive)
+        setPlusButton(top5RegionButton, active: regActive)
+        setPlusButton(top5PresenterButton, active: hudActive)
+
+        setPlusButton(presFreezeButton, active: freezeActive)
+        setPlusButton(presMagnifierButton, active: magActive)
+        setPlusButton(presHUDButton, active: hudActive)
+        setPlusButton(presTimerButton, active: state.isBreakTimerActive)
+
+        setPlusButton(annotTextButton, active: textActive)
+        setPlusButton(annotPixelateButton, active: pixActive)
+        setPlusButton(annotMoveButton, active: state.activeTool == .selectMove)
+        setPlusButton(annotCurvedArrowButton, active: state.activeTool == .curvedArrow)
+        setPlusButton(annotFillButton, active: state.isShapeFilled)
+
+        setPlusButton(prodRegionButton, active: regActive)
+        setPlusButton(prodMultiMonButton, active: AppPreferences.shared.multiMonitorEnabled)
+        setPlusButton(prodRulerButton, active: state.activeTool == .pixelRuler)
+        setPlusButton(prodEyedropperButton, active: state.activeTool == .eyedropper)
 
         // Style & Actions
         brushSizeButton.brushDotSize = state.brushSize
@@ -414,39 +558,73 @@ final class ToolbarContainerView: NSView {
         paletteButton.tintColor = state.activeColor
         paletteButton.isActive = state.isColorTrayExpanded
 
-        colorTrayView.selectedColor = state.activeColor
         colorTrayView.isHidden = !state.isColorTrayExpanded
+        colorTrayView.needsDisplay = true
 
         clearButton.tintColor = AppTheme.redAccent
         clearButton.isActive = false
 
-        settingsButton.tintColor = LicenseManager.shared.isLicensed ? AppTheme.proGold : AppTheme.iconInactive
-        settingsButton.isActive = false
+        let license = LicenseManager.shared
+        if license.activePlan.includesPlus {
+            settingsButton.tintColor = AppTheme.plusPurple
+        } else if license.activePlan.includesPro {
+            settingsButton.tintColor = AppTheme.proGold
+        } else {
+            settingsButton.tintColor = AppTheme.iconInactive
+        }
 
-        layoutSubviews()
+        layoutSubviewsNow()
         needsDisplay = true
+    }
+
+    private func setBasicButton(_ btn: ToolbarIconButton, active: Bool) {
+        btn.isActive = active
+        btn.tintColor = active ? AppTheme.accent : AppTheme.iconInactive
+    }
+
+    private func setProButton(_ btn: ToolbarIconButton, active: Bool) {
+        btn.isActive = active
+        btn.tintColor = active ? AppTheme.proGold : AppTheme.iconInactive
+    }
+
+    private func setPlusButton(_ btn: ToolbarIconButton, active: Bool) {
+        btn.isActive = active
+        btn.tintColor = active ? AppTheme.plusPurple : AppTheme.iconInactive
+    }
+
+    private func sectionHasActiveFeature(_ section: ExpandableSection) -> Bool {
+        switch section {
+        case .pro:
+            return state.activeTool.isPro || state.boardMode != .transparent
+        case .plusTop5:
+            return state.activeTool == .text || state.activeTool == .pixelate || state.isScreenFrozen || state.isMagnifierVisible || state.activeTool == .regionCapture || state.isPresenterHUDEnabled
+        case .plusPresent:
+            return state.isScreenFrozen || state.isMagnifierVisible || state.isPresenterHUDEnabled || state.isBreakTimerActive
+        case .plusAnnotate:
+            return state.activeTool == .text || state.activeTool == .pixelate || state.activeTool == .selectMove || state.activeTool == .curvedArrow || state.isShapeFilled
+        case .plusProductive:
+            return state.activeTool == .regionCapture || state.activeTool == .pixelRuler || state.activeTool == .eyedropper
+        }
     }
 
     override func layout() {
         super.layout()
-        layoutSubviews()
+        layoutSubviewsNow()
     }
 
-    private func layoutSubviews() {
+    func layoutSubviewsNow() {
         let w = bounds.width
-        let btnSize: CGFloat = 42.0
-        let colGap: CGFloat = 6.0
+        let btnSize: CGFloat = 38.0
+        let colGap: CGFloat = 8.0
         let leftX = (w - (btnSize * 2 + colGap)) * 0.5
         let rightX = leftX + btnSize + colGap
-        let rowStep: CGFloat = 44.0
+        let rowStep: CGFloat = 40.0
 
         var y: CGFloat = 0.0
 
-        // Top drag handle
         dragHandle.frame = NSRect(x: 0, y: y, width: w, height: 30)
-        y += 35
+        y += 34
 
-        // Row 1: Visibility | Cursor
         visibilityButton.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
         cursorButton.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
         y += rowStep + 2
@@ -454,7 +632,6 @@ final class ToolbarContainerView: NSView {
         dividers[0].frame = NSRect(x: 14, y: y, width: w - 28, height: 1)
         y += 6
 
-        // Basic rows (4 rows of 2)
         let basicPairs: [(ToolbarIconButton, ToolbarIconButton)] = [
             (penButton, lineButton),
             (rectButton, circleButton),
@@ -466,58 +643,64 @@ final class ToolbarContainerView: NSView {
             r.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
             y += rowStep
         }
+        y += 4
 
-        // PRO header divider
-        y += 2
-        proHeaderView.frame = NSRect(x: 10, y: y, width: w - 20, height: 18)
-        y += 22
+        // Collapsible PRO & PLUS accordion sections
+        for section in ExpandableSection.allCases {
+            if let hdr = sectionHeaders[section] {
+                hdr.frame = NSRect(x: 8, y: y, width: w - 16, height: 22)
+            }
+            y += 24
 
-        // PRO rows (3 rows of 2)
-        let proPairs: [(ToolbarIconButton, ToolbarIconButton)] = [
-            (arrowButton, highlighterButton),
-            (laserButton, stepStampButton),
-            (whiteboardButton, screenshotButton),
-        ]
-        for (l, r) in proPairs {
-            l.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
-            r.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
-            y += rowStep
+            let sectionButtons = buttons(for: section)
+            let isOpen = (expandedSection == section)
+            for (idx, btn) in sectionButtons.enumerated() {
+                btn.isHidden = !isOpen
+                if isOpen {
+                    let row = idx / 2
+                    let col = idx % 2
+                    let bx = (col == 0) ? leftX : rightX
+                    btn.frame = NSRect(x: bx, y: y + CGFloat(row) * rowStep, width: btnSize, height: btnSize)
+                } else {
+                    btn.frame = .zero
+                }
+            }
+            if isOpen {
+                let rows = ceil(CGFloat(sectionButtons.count) / 2.0)
+                y += rows * rowStep + 4
+            }
         }
 
-        y += 2
         dividers[1].frame = NSRect(x: 14, y: y, width: w - 28, height: 1)
         y += 6
 
-        // Style row: Brush Size | Palette
         brushSizeButton.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
         paletteButton.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
         y += rowStep
 
         if state.isColorTrayExpanded {
-            let trayH = ToolbarWindow.expandedExtraHeight - 8.0
-            colorTrayView.frame = NSRect(x: 10, y: y, width: w - 20, height: trayH)
-            y += trayH + 8
+            colorTrayView.frame = NSRect(x: 10, y: y, width: w - 20, height: 64)
+            y += 72
         } else {
             colorTrayView.frame = .zero
         }
 
-        // Actions row: Clear | Settings
         clearButton.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
         settingsButton.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
 
-        // Bottom Exit cap
         exitButton.frame = NSRect(x: 0, y: bounds.height - 34, width: w, height: 34)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let insetRect = bounds.insetBy(dx: 1.0, dy: 1.0)
         let path = NSBezierPath(roundedRect: insetRect, xRadius: 22, yRadius: 22)
-
         AppTheme.toolbarBg.setFill()
         path.fill()
 
         let borderColor: NSColor
-        if state.activeTool.isPro || state.boardMode != .transparent || state.isSpotlightPinned {
+        if state.activeTool.isPlus || state.isScreenFrozen || state.isMagnifierVisible || state.isPresenterHUDEnabled || state.isBreakTimerActive {
+            borderColor = AppTheme.plusPurple.withAlphaComponent(0.55)
+        } else if state.activeTool.isPro || state.boardMode != .transparent || state.isSpotlightPinned {
             borderColor = AppTheme.proGold.withAlphaComponent(0.45)
         } else if state.isSpotlightVisible {
             borderColor = AppTheme.accent.withAlphaComponent(0.45)
@@ -532,40 +715,99 @@ final class ToolbarContainerView: NSView {
     }
 }
 
-// MARK: - Subviews
+// MARK: - Collapsible Section Header Bar
 
-final class ProSectionHeaderView: NSView {
+final class CollapsibleSectionHeaderView: NSView {
+    let section: ExpandableSection
+    private let onToggle: () -> Void
+    var isExpanded: Bool = false { didSet { needsDisplay = true } }
+    var hasActiveToolInside: Bool = false { didSet { needsDisplay = true } }
+    private var isHovered: Bool = false
+    private var trackingArea: NSTrackingArea?
+
+    init(section: ExpandableSection, onToggle: @escaping () -> Void) {
+        self.section = section
+        self.onToggle = onToggle
+        super.init(frame: .zero)
+        self.toolTip = section.tooltip
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { return true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { onToggle() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let midY = bounds.midY
-        let badgeW: CGFloat = 32
-        let badgeH: CGFloat = 13
-        let badgeX = (bounds.width - badgeW) * 0.5
-        let badgeRect = NSRect(x: badgeX, y: midY - badgeH * 0.5, width: badgeW, height: badgeH)
+        let accent = section.isPlus ? AppTheme.plusPurple : AppTheme.proGold
+        let pillRect = bounds.insetBy(dx: 1, dy: 1)
+        let bg = NSBezierPath(roundedRect: pillRect, xRadius: 7, yRadius: 7)
 
-        // Flanking hairlines
-        AppTheme.proGold.withAlphaComponent(0.28).setFill()
-        NSRect(x: 4, y: midY - 0.5, width: badgeX - 8, height: 1).fill()
-        NSRect(x: badgeRect.maxX + 4, y: midY - 0.5, width: bounds.width - badgeRect.maxX - 8, height: 1).fill()
+        let fillAlpha: CGFloat = isExpanded ? 0.22 : (isHovered ? 0.16 : 0.08)
+        accent.withAlphaComponent(fillAlpha).setFill()
+        bg.fill()
 
-        // Pill background
-        let pill = NSBezierPath(roundedRect: badgeRect, xRadius: badgeH * 0.5, yRadius: badgeH * 0.5)
-        AppTheme.proGold.withAlphaComponent(0.20).setFill()
-        pill.fill()
-        AppTheme.proGold.withAlphaComponent(0.65).setStroke()
-        pill.lineWidth = 0.8
-        pill.stroke()
+        let strokeAlpha: CGFloat = (isExpanded || hasActiveToolInside) ? 0.65 : 0.25
+        accent.withAlphaComponent(strokeAlpha).setStroke()
+        bg.lineWidth = 0.9
+        bg.stroke()
 
-        let label = "PRO" as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
-            .foregroundColor: AppTheme.proGold,
+        // Chevron + Title
+        let chevron = isExpanded ? "▾" : "▸"
+        let titleText = (section == .pro ? "\(chevron) PRO" : "\(chevron) \(section.label)") as NSString
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.92),
         ]
-        let sz = label.size(withAttributes: attrs)
-        label.draw(at: NSPoint(x: badgeRect.midX - sz.width * 0.5, y: badgeRect.midY - sz.height * 0.5), withAttributes: attrs)
+        let tSz = titleText.size(withAttributes: titleAttrs)
+        titleText.draw(at: NSPoint(x: 7, y: bounds.midY - tSz.height * 0.5), withAttributes: titleAttrs)
+
+        // Right-side badge pill (PLUS or PRO dot)
+        if section.isPlus {
+            let bW: CGFloat = 28
+            let bH: CGFloat = 11.5
+            let bRect = NSRect(x: bounds.maxX - bW - 5, y: bounds.midY - bH * 0.5, width: bW, height: bH)
+            let bp = NSBezierPath(roundedRect: bRect, xRadius: 5.5, yRadius: 5.5)
+            AppTheme.plusPurple.setFill()
+            bp.fill()
+
+            let bTxt = "PLUS" as NSString
+            let bAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 7.0, weight: .heavy),
+                .foregroundColor: AppTheme.plusPurpleText,
+            ]
+            let bSz = bTxt.size(withAttributes: bAttrs)
+            bTxt.draw(at: NSPoint(x: bRect.midX - bSz.width * 0.5, y: bRect.midY - bSz.height * 0.5), withAttributes: bAttrs)
+        } else {
+            let bW: CGFloat = 24
+            let bH: CGFloat = 11.5
+            let bRect = NSRect(x: bounds.maxX - bW - 5, y: bounds.midY - bH * 0.5, width: bW, height: bH)
+            let bp = NSBezierPath(roundedRect: bRect, xRadius: 5.5, yRadius: 5.5)
+            AppTheme.proGold.setFill()
+            bp.fill()
+
+            let bTxt = "PRO" as NSString
+            let bAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 7.0, weight: .heavy),
+                .foregroundColor: AppTheme.proGoldDark,
+            ]
+            let bSz = bTxt.size(withAttributes: bAttrs)
+            bTxt.draw(at: NSPoint(x: bRect.midX - bSz.width * 0.5, y: bRect.midY - bSz.height * 0.5), withAttributes: bAttrs)
+        }
     }
 }
+
+// MARK: - Drag Handle with Minimize Button
 
 final class DragHandleView: NSView {
     var onDragStart: ((NSPoint) -> Void)?
@@ -586,39 +828,25 @@ final class DragHandleView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
     }
 
     override func resetCursorRects() {
-        let dragZone = NSRect(x: 0, y: 0, width: bounds.width - 26.0, height: bounds.height)
-        addCursorRect(dragZone, cursor: .openHand)
+        addCursorRect(NSRect(x: 0, y: 0, width: bounds.width - 26.0, height: bounds.height), cursor: .openHand)
         addCursorRect(minimizeButtonRect, cursor: .arrow)
     }
 
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let hovered = minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(pt)
-        if hovered != isMinimizeHovered {
-            isMinimizeHovered = hovered
-            needsDisplay = true
-        }
+        if hovered != isMinimizeHovered { isMinimizeHovered = hovered; needsDisplay = true }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if isMinimizeHovered {
-            isMinimizeHovered = false
-            needsDisplay = true
-        }
+        if isMinimizeHovered { isMinimizeHovered = false; needsDisplay = true }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -655,32 +883,20 @@ final class DragHandleView: NSView {
         NSColor.white.withAlphaComponent(0.05).setFill()
         bounds.fill()
 
-        // Grip lines slightly shifted left to visually balance with the right minimize button
         NSColor.white.withAlphaComponent(0.45).setFill()
-        let barW: CGFloat = 24
+        let barW: CGFloat = 26
         let barH: CGFloat = 2
         let x = (bounds.width - 20.0 - barW) * 0.5 + 4.0
         NSBezierPath(roundedRect: NSRect(x: x, y: 11, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
         NSBezierPath(roundedRect: NSRect(x: x, y: 17, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
 
-        // Subtle minimize button ("–") on the right side of the handle
         let minRect = minimizeButtonRect
-        let minCircle = NSBezierPath(ovalIn: minRect)
-        let bgAlpha: CGFloat = isMinimizeHovered ? 0.24 : 0.10
-        NSColor.white.withAlphaComponent(bgAlpha).setFill()
-        minCircle.fill()
+        NSColor.white.withAlphaComponent(isMinimizeHovered ? 0.24 : 0.10).setFill()
+        NSBezierPath(ovalIn: minRect).fill()
 
-        let dashW: CGFloat = 8.0
-        let dashH: CGFloat = 1.8
-        let dashRect = NSRect(
-            x: minRect.midX - dashW * 0.5,
-            y: minRect.midY - dashH * 0.5,
-            width: dashW,
-            height: dashH
-        )
+        let dashRect = NSRect(x: minRect.midX - 4.0, y: minRect.midY - 0.9, width: 8.0, height: 1.8)
         NSColor.white.withAlphaComponent(isMinimizeHovered ? 0.95 : 0.72).setFill()
         NSBezierPath(roundedRect: dashRect, xRadius: 0.9, yRadius: 0.9).fill()
-
         ctx.restoreGState()
     }
 }
@@ -692,80 +908,59 @@ final class DividerView: NSView {
     }
 }
 
+// MARK: - Tool Button with PRO / PLUS Badges & CoreGraphics Vector Icons
+
 final class ToolbarIconButton: NSView {
-    var iconKind: ToolbarIconKind {
-        didSet { needsDisplay = true }
-    }
-    var tintColor: NSColor = AppTheme.iconInactive {
-        didSet { needsDisplay = true }
-    }
-    var isActive: Bool = false {
-        didSet { needsDisplay = true }
-    }
-    var brushDotSize: CGFloat = 5.0 {
-        didSet { needsDisplay = true }
-    }
-    let isProBadge: Bool
+    var iconKind: ToolbarIconKind { didSet { needsDisplay = true } }
+    var tintColor: NSColor = AppTheme.iconInactive { didSet { needsDisplay = true } }
+    var isActive: Bool = false { didSet { needsDisplay = true } }
+    var brushDotSize: CGFloat = 5.0 { didSet { needsDisplay = true } }
+    let badgeStyle: BadgeStyle
 
     private let onClick: () -> Void
     private var isHovered: Bool = false
     private var trackingArea: NSTrackingArea?
 
-    init(iconKind: ToolbarIconKind, isProBadge: Bool = false, onClick: @escaping () -> Void) {
+    init(iconKind: ToolbarIconKind, badgeStyle: BadgeStyle = .none, onClick: @escaping () -> Void) {
         self.iconKind = iconKind
-        self.isProBadge = isProBadge
+        self.badgeStyle = badgeStyle
         self.onClick = onClick
         super.init(frame: .zero)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick()
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { onClick() }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
 
-        let bgRect = bounds.insetBy(dx: 2, dy: 2)
-        let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: 12, yRadius: 12)
+        let bgRect = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: 10, yRadius: 10)
 
         if isActive {
-            let activeTint = isProBadge ? AppTheme.proGold : tintColor
-            activeTint.withAlphaComponent(0.14).setFill()
+            let activeTint: NSColor
+            switch badgeStyle {
+            case .pro: activeTint = AppTheme.proGold
+            case .plus: activeTint = AppTheme.plusPurple
+            case .none: activeTint = tintColor
+            }
+            activeTint.withAlphaComponent(0.16).setFill()
             bgPath.fill()
-            activeTint.withAlphaComponent(0.55).setStroke()
+            activeTint.withAlphaComponent(0.58).setStroke()
             bgPath.lineWidth = 1.4
             bgPath.stroke()
         } else if isHovered {
@@ -773,84 +968,79 @@ final class ToolbarIconButton: NSView {
             bgPath.fill()
         }
 
+        let yOff: CGFloat = (badgeStyle == .none) ? 0.0 : 2.5
+
         switch iconKind {
-        case .symbol(let name):
-            drawSymbol(named: name, color: tintColor)
-        case .dashedLine:
-            drawDashedLineIcon(in: ctx, color: tintColor)
-        case .eraser:
-            drawEraserIcon(in: ctx, color: tintColor)
-        case .spotlight:
-            drawSpotlightIcon(in: ctx, color: tintColor)
-        case .arrow:
-            drawArrowIcon(in: ctx, color: tintColor)
-        case .highlighter:
-            drawHighlighterIcon(in: ctx, color: tintColor)
-        case .laser:
-            drawLaserIcon(in: ctx, color: tintColor)
-        case .stepStamp:
-            drawStepStampIcon(in: ctx, color: tintColor)
-        case .whiteboard:
-            drawWhiteboardIcon(in: ctx, color: tintColor)
-        case .brushDot:
-            drawBrushDot(in: ctx, color: tintColor)
+        case .symbol(let name): drawSymbol(named: name, color: tintColor, yOffset: yOff)
+        case .dashedLine: drawDashedLineIcon(in: ctx, color: tintColor)
+        case .eraser: drawEraserIcon(in: ctx, color: tintColor)
+        case .spotlight: drawSpotlightIcon(in: ctx, color: tintColor)
+        case .arrow: drawArrowIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .highlighter: drawHighlighterIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .laser: drawLaserIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .stepStamp: drawStepStampIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .whiteboard: drawWhiteboardIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .textTool: drawTextIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .pixelate: drawPixelateIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .selectMove: drawSymbol(named: "arrow.up.and.down.and.arrow.left.and.right", color: tintColor, yOffset: yOff)
+        case .curvedArrow: drawCurvedArrowIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .shapeFill: drawShapeFillIcon(in: ctx, color: tintColor, yOffset: yOff)
+        case .freeze: drawSymbol(named: "snowflake", color: tintColor, yOffset: yOff)
+        case .magnifier: drawSymbol(named: "magnifyingglass", color: tintColor, yOffset: yOff)
+        case .presenterHUD: drawSymbol(named: "cursorarrow.click.2", color: tintColor, yOffset: yOff)
+        case .breakTimer: drawSymbol(named: "timer", color: tintColor, yOffset: yOff)
+        case .regionCapture: drawSymbol(named: "viewfinder", color: tintColor, yOffset: yOff)
+        case .multiMonitor: drawSymbol(named: "display.2", color: tintColor, yOffset: yOff)
+        case .pixelRuler: drawSymbol(named: "ruler", color: tintColor, yOffset: yOff)
+        case .eyedropper: drawSymbol(named: "eyedropper", color: tintColor, yOffset: yOff)
+        case .brushDot: drawBrushDot(in: ctx, color: tintColor)
         }
 
-        if isProBadge {
-            drawProMicroBadge(in: ctx)
+        if badgeStyle != .none {
+            drawMicroBadge(style: badgeStyle)
         }
-
         ctx.restoreGState()
     }
 
-    private func drawProMicroBadge(in ctx: CGContext) {
-        let badgeW: CGFloat = 20.0
-        let badgeH: CGFloat = 9.5
-        let rect = NSRect(x: bounds.maxX - badgeW - 1.5, y: 1.5, width: badgeW, height: badgeH)
-
-        let pill = NSBezierPath(roundedRect: rect, xRadius: 4.5, yRadius: 4.5)
-        AppTheme.proGold.setFill()
+    private func drawMicroBadge(style: BadgeStyle) {
+        let isPlus = (style == .plus)
+        let bW: CGFloat = isPlus ? 21.0 : 18.0
+        let bH: CGFloat = 8.8
+        let rect = NSRect(x: bounds.maxX - bW - 1.0, y: 1.0, width: bW, height: bH)
+        let pill = NSBezierPath(roundedRect: rect, xRadius: 4.2, yRadius: 4.2)
+        (isPlus ? AppTheme.plusPurple : AppTheme.proGold).setFill()
         pill.fill()
 
-        let text = "PRO" as NSString
+        let text = (isPlus ? "PLUS" : "PRO") as NSString
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 6.5, weight: .heavy),
-            .foregroundColor: AppTheme.proGoldDark,
+            .font: NSFont.systemFont(ofSize: 5.8, weight: .heavy),
+            .foregroundColor: isPlus ? AppTheme.plusPurpleText : AppTheme.proGoldDark,
         ]
         let sz = text.size(withAttributes: attrs)
         text.draw(at: NSPoint(x: rect.midX - sz.width * 0.5, y: rect.midY - sz.height * 0.5), withAttributes: attrs)
     }
 
-    private func drawSymbol(named name: String, color: NSColor) {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: toolTip)?.withSymbolConfiguration(config) else {
-            return
-        }
+    private func drawSymbol(named name: String, color: NSColor, yOffset: CGFloat) {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: toolTip)?.withSymbolConfiguration(config) else { return }
         let tinted = NSImage(size: base.size, flipped: false) { rect in
             base.draw(in: rect)
             color.set()
             rect.fill(using: .sourceAtop)
             return true
         }
-        let drawSize = tinted.size
-        let dest = NSRect(
-            x: (bounds.width - drawSize.width) * 0.5,
-            y: (bounds.height - drawSize.height) * 0.5 + (isProBadge ? 2.0 : 0.0),
-            width: drawSize.width,
-            height: drawSize.height
-        )
-        tinted.draw(in: dest)
+        let s = tinted.size
+        tinted.draw(in: NSRect(x: (bounds.width - s.width) * 0.5, y: (bounds.height - s.height) * 0.5 + yOffset, width: s.width, height: s.height))
     }
 
     private func drawDashedLineIcon(in ctx: CGContext, color: NSColor) {
         ctx.saveGState()
         ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(2.3)
+        ctx.setLineWidth(2.2)
         ctx.setLineCap(.round)
-        ctx.setLineDash(phase: 0, lengths: [4.2, 4.2])
-        let midY = bounds.midY
-        ctx.move(to: CGPoint(x: bounds.minX + 10, y: midY))
-        ctx.addLine(to: CGPoint(x: bounds.maxX - 10, y: midY))
+        ctx.setLineDash(phase: 0, lengths: [4.0, 4.0])
+        ctx.move(to: CGPoint(x: bounds.minX + 9, y: bounds.midY))
+        ctx.addLine(to: CGPoint(x: bounds.maxX - 9, y: bounds.midY))
         ctx.strokePath()
         ctx.restoreGState()
     }
@@ -859,181 +1049,151 @@ final class ToolbarIconButton: NSView {
         ctx.saveGState()
         ctx.translateBy(x: bounds.midX, y: bounds.midY)
         ctx.rotate(by: -.pi / 4.0)
-
-        let body = CGRect(x: -8.5, y: -5.0, width: 17, height: 10)
-        let path = NSBezierPath(roundedRect: body, xRadius: 2.3, yRadius: 2.3)
+        let body = CGRect(x: -7.5, y: -4.5, width: 15, height: 9)
         color.setStroke()
-        path.lineWidth = 1.6
-        path.stroke()
-
-        let tip = CGRect(x: -8.5, y: -5.0, width: 7.0, height: 10)
+        let p = NSBezierPath(roundedRect: body, xRadius: 2.0, yRadius: 2.0)
+        p.lineWidth = 1.5
+        p.stroke()
         color.withAlphaComponent(0.32).setFill()
-        NSBezierPath(roundedRect: tip, xRadius: 1.8, yRadius: 1.8).fill()
-
-        ctx.beginPath()
-        ctx.move(to: CGPoint(x: -1.5, y: -5.0))
-        ctx.addLine(to: CGPoint(x: -1.5, y: 5.0))
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(1.4)
-        ctx.strokePath()
+        NSBezierPath(roundedRect: CGRect(x: -7.5, y: -4.5, width: 6.2, height: 9), xRadius: 1.5, yRadius: 1.5).fill()
         ctx.restoreGState()
     }
 
     private func drawSpotlightIcon(in ctx: CGContext, color: NSColor) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY
-
-        let outerR: CGFloat = 7.2
+        let cx = bounds.midX, cy = bounds.midY
         ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(1.6)
-        ctx.strokeEllipse(in: CGRect(x: cx - outerR, y: cy - outerR, width: outerR * 2, height: outerR * 2))
-
-        let innerR: CGFloat = 3.0
-        ctx.setFillColor(color.withAlphaComponent(0.85).cgColor)
-        ctx.fillEllipse(in: CGRect(x: cx - innerR, y: cy - innerR, width: innerR * 2, height: innerR * 2))
-
-        ctx.setLineCap(.round)
         ctx.setLineWidth(1.5)
+        ctx.strokeEllipse(in: CGRect(x: cx - 6.5, y: cy - 6.5, width: 13, height: 13))
+        ctx.setFillColor(color.withAlphaComponent(0.85).cgColor)
+        ctx.fillEllipse(in: CGRect(x: cx - 2.6, y: cy - 2.6, width: 5.2, height: 5.2))
+        ctx.setLineCap(.round)
         for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
             ctx.beginPath()
-            ctx.move(to: CGPoint(x: cx + dx * 9.2, y: cy + dy * 9.2))
-            ctx.addLine(to: CGPoint(x: cx + dx * 11.2, y: cy + dy * 11.2))
+            ctx.move(to: CGPoint(x: cx + dx * 8.2, y: cy + dy * 8.2))
+            ctx.addLine(to: CGPoint(x: cx + dx * 10.2, y: cy + dy * 10.2))
             ctx.strokePath()
         }
         ctx.restoreGState()
     }
 
-    private func drawArrowIcon(in ctx: CGContext, color: NSColor) {
+    private func drawArrowIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY + 2.0
-        let p1 = CGPoint(x: cx - 7.5, y: cy + 6.5)
-        let p2 = CGPoint(x: cx + 7.0, y: cy - 7.0)
-
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setFillColor(color.cgColor)
-        ctx.setLineWidth(1.9)
-        ctx.setLineCap(.round)
-        ctx.beginPath()
-        ctx.move(to: p1)
-        ctx.addLine(to: CGPoint(x: p2.x - 2.0, y: p2.y + 2.0))
-        ctx.strokePath()
-
-        ctx.beginPath()
-        ctx.move(to: p2)
-        ctx.addLine(to: CGPoint(x: p2.x - 7.2, y: p2.y + 1.0))
-        ctx.addLine(to: CGPoint(x: p2.x - 1.0, y: p2.y + 7.2))
-        ctx.closePath()
-        ctx.fillPath()
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        let p1 = CGPoint(x: cx - 6.5, y: cy + 5.5)
+        let p2 = CGPoint(x: cx + 6.5, y: cy - 6.0)
+        ctx.setStrokeColor(color.cgColor); ctx.setFillColor(color.cgColor)
+        ctx.setLineWidth(1.8); ctx.setLineCap(.round)
+        ctx.beginPath(); ctx.move(to: p1); ctx.addLine(to: CGPoint(x: p2.x - 2, y: p2.y + 2)); ctx.strokePath()
+        ctx.beginPath(); ctx.move(to: p2); ctx.addLine(to: CGPoint(x: p2.x - 6.5, y: p2.y + 0.8)); ctx.addLine(to: CGPoint(x: p2.x - 0.8, y: p2.y + 6.5)); ctx.closePath(); ctx.fillPath()
         ctx.restoreGState()
     }
 
-    private func drawHighlighterIcon(in ctx: CGContext, color: NSColor) {
+    private func drawCurvedArrowIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY + 2.0
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        let p1 = CGPoint(x: cx - 7, y: cy + 6)
+        let ctrl = CGPoint(x: cx - 6, y: cy - 6)
+        let p2 = CGPoint(x: cx + 6, y: cy - 4)
+        ctx.setStrokeColor(color.cgColor); ctx.setFillColor(color.cgColor)
+        ctx.setLineWidth(1.7); ctx.setLineCap(.round)
+        ctx.beginPath(); ctx.move(to: p1); ctx.addQuadCurve(to: p2, control: ctrl); ctx.strokePath()
+        ctx.beginPath(); ctx.move(to: p2); ctx.addLine(to: CGPoint(x: p2.x - 5.5, y: p2.y - 2.5)); ctx.addLine(to: CGPoint(x: p2.x - 3.0, y: p2.y + 4.0)); ctx.closePath(); ctx.fillPath()
+        ctx.restoreGState()
+    }
 
-        // Translucent highlight band underneath
+    private func drawHighlighterIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
+        ctx.saveGState()
+        let cx = bounds.midX, cy = bounds.midY + yOffset
         color.withAlphaComponent(0.32).setFill()
-        NSBezierPath(roundedRect: NSRect(x: cx - 9, y: cy + 4.5, width: 18, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
-
-        // Angled chisel marker nib
-        ctx.translateBy(x: cx, y: cy - 1.0)
+        NSBezierPath(roundedRect: NSRect(x: cx - 8, y: cy + 4, width: 16, height: 3.5), xRadius: 1.5, yRadius: 1.5).fill()
+        ctx.translateBy(x: cx, y: cy - 1)
         ctx.rotate(by: -.pi / 4.0)
-        let body = CGRect(x: -5.5, y: -3.5, width: 12, height: 7)
         color.setStroke()
-        let path = NSBezierPath(roundedRect: body, xRadius: 1.5, yRadius: 1.5)
-        path.lineWidth = 1.6
-        path.stroke()
-
-        // Chisel tip
-        ctx.beginPath()
-        ctx.move(to: CGPoint(x: -5.5, y: -2.5))
-        ctx.addLine(to: CGPoint(x: -9.0, y: -0.5))
-        ctx.addLine(to: CGPoint(x: -9.0, y: 2.5))
-        ctx.addLine(to: CGPoint(x: -5.5, y: 2.5))
-        ctx.closePath()
-        ctx.setFillColor(color.cgColor)
-        ctx.fillPath()
+        let p = NSBezierPath(roundedRect: NSRect(x: -5, y: -3, width: 10.5, height: 6), xRadius: 1.3, yRadius: 1.3)
+        p.lineWidth = 1.5; p.stroke()
         ctx.restoreGState()
     }
 
-    private func drawLaserIcon(in ctx: CGContext, color: NSColor) {
+    private func drawLaserIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY + 2.0
-
-        // Glowing center dot + burst rays
-        ctx.setShadow(offset: .zero, blur: 4.0, color: color.withAlphaComponent(0.8).cgColor)
+        let cx = bounds.midX, cy = bounds.midY + yOffset
         ctx.setFillColor(color.cgColor)
-        ctx.fillEllipse(in: CGRect(x: cx - 3.5, y: cy - 3.5, width: 7, height: 7))
-
-        ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
+        ctx.fillEllipse(in: CGRect(x: cx - 3, y: cy - 3, width: 6, height: 6))
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.3); ctx.setLineCap(.round)
         for i in 0..<6 {
             let a = CGFloat(i) * (.pi / 3.0)
             ctx.beginPath()
-            ctx.move(to: CGPoint(x: cx + cos(a) * 5.8, y: cy + sin(a) * 5.8))
-            ctx.addLine(to: CGPoint(x: cx + cos(a) * 9.5, y: cy + sin(a) * 9.5))
+            ctx.move(to: CGPoint(x: cx + cos(a) * 5.0, y: cy + sin(a) * 5.0))
+            ctx.addLine(to: CGPoint(x: cx + cos(a) * 8.2, y: cy + sin(a) * 8.2))
             ctx.strokePath()
         }
         ctx.restoreGState()
     }
 
-    private func drawStepStampIcon(in ctx: CGContext, color: NSColor) {
+    private func drawStepStampIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY + 2.0
-        let r: CGFloat = 8.5
-
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(1.6)
-        ctx.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
-
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.5)
+        ctx.strokeEllipse(in: CGRect(x: cx - 7.5, y: cy - 7.5, width: 15, height: 15))
         let str = "1" as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
-            .foregroundColor: color,
-        ]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: color]
         let sz = str.size(withAttributes: attrs)
         str.draw(at: NSPoint(x: cx - sz.width * 0.5, y: cy - sz.height * 0.5), withAttributes: attrs)
         ctx.restoreGState()
     }
 
-    private func drawWhiteboardIcon(in ctx: CGContext, color: NSColor) {
+    private func drawWhiteboardIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
         ctx.saveGState()
-        let cx = bounds.midX
-        let cy = bounds.midY + 2.0
-        let board = NSRect(x: cx - 8.5, y: cy - 6.5, width: 17, height: 11.5)
-        let path = NSBezierPath(roundedRect: board, xRadius: 2.0, yRadius: 2.0)
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        let board = NSRect(x: cx - 7.5, y: cy - 5.5, width: 15, height: 10)
         color.setStroke()
-        path.lineWidth = 1.6
-        path.stroke()
-
-        // Easel legs
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.setLineCap(.round)
+        let p = NSBezierPath(roundedRect: board, xRadius: 1.8, yRadius: 1.8)
+        p.lineWidth = 1.5; p.stroke()
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.4); ctx.setLineCap(.round)
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: cx - 3.5, y: board.maxY))
-        ctx.addLine(to: CGPoint(x: cx - 6.0, y: board.maxY + 4.0))
-        ctx.move(to: CGPoint(x: cx + 3.5, y: board.maxY))
-        ctx.addLine(to: CGPoint(x: cx + 6.0, y: board.maxY + 4.0))
+        ctx.move(to: CGPoint(x: cx - 3, y: board.maxY)); ctx.addLine(to: CGPoint(x: cx - 5, y: board.maxY + 3.5))
+        ctx.move(to: CGPoint(x: cx + 3, y: board.maxY)); ctx.addLine(to: CGPoint(x: cx + 5, y: board.maxY + 3.5))
         ctx.strokePath()
         ctx.restoreGState()
     }
 
+    private func drawTextIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
+        let str = "T" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: .bold), .foregroundColor: color]
+        let sz = str.size(withAttributes: attrs)
+        str.draw(at: NSPoint(x: bounds.midX - sz.width * 0.5, y: bounds.midY - sz.height * 0.5 + yOffset), withAttributes: attrs)
+    }
+
+    private func drawPixelateIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
+        ctx.saveGState()
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        let cell: CGFloat = 4.2
+        let startX = cx - cell * 1.5
+        let startY = cy - cell * 1.5
+        for r in 0..<3 {
+            for c in 0..<3 {
+                let alpha: CGFloat = ((r + c) % 2 == 0) ? 0.90 : 0.30
+                color.withAlphaComponent(alpha).setFill()
+                NSRect(x: startX + CGFloat(c) * cell, y: startY + CGFloat(r) * cell, width: cell - 0.5, height: cell - 0.5).fill()
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawShapeFillIcon(in ctx: CGContext, color: NSColor, yOffset: CGFloat) {
+        ctx.saveGState()
+        let cx = bounds.midX, cy = bounds.midY + yOffset
+        let rect = NSRect(x: cx - 7, y: cy - 5.5, width: 14, height: 11)
+        let p = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
+        color.withAlphaComponent(0.35).setFill(); p.fill()
+        color.setStroke(); p.lineWidth = 1.6; p.stroke()
+        ctx.restoreGState()
+    }
+
     private func drawBrushDot(in ctx: CGContext, color: NSColor) {
-        let d = max(5.0, min(22.0, brushDotSize))
-        let dotRect = NSRect(
-            x: (bounds.width - d) * 0.5,
-            y: (bounds.height - d) * 0.5,
-            width: d,
-            height: d
-        )
+        let d = max(5.0, min(20.0, brushDotSize))
+        let dotRect = NSRect(x: (bounds.width - d) * 0.5, y: (bounds.height - d) * 0.5, width: d, height: d)
         ctx.saveGState()
         ctx.setShadow(offset: .zero, blur: 5.0, color: color.withAlphaComponent(0.55).cgColor)
         color.setFill()
@@ -1043,77 +1203,54 @@ final class ToolbarIconButton: NSView {
 }
 
 final class ColorTrayView: NSView {
-    private let colors: [NSColor]
-    private let onSelect: (NSColor) -> Void
-    var selectedColor: NSColor = AppTheme.palette[0] {
-        didSet { needsDisplay = true }
-    }
+    private let state: AppState
+    private let onSelectIndex: (Int) -> Void
 
-    init(colors: [NSColor], onSelect: @escaping (NSColor) -> Void) {
-        self.colors = colors
-        self.onSelect = onSelect
+    init(state: AppState, onSelectIndex: @escaping (Int) -> Void) {
+        self.state = state
+        self.onSelectIndex = onSelectIndex
         super.init(frame: .zero)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
 
     private func swatchRect(at index: Int) -> NSRect {
-        // Compact 2-row grid: 4 on row 0, 3 centered on row 1
         let size: CGFloat = 18.0
-        let gap: CGFloat = 4.0
+        let gap: CGFloat = 5.0
         let row = index / 4
         let col = index % 4
-        let countInRow = (row == 0) ? min(4, colors.count) : max(1, colors.count - 4)
+        let countInRow = (row == 0) ? min(4, state.palette.count) : max(1, state.palette.count - 4)
         let rowW = CGFloat(countInRow) * size + CGFloat(countInRow - 1) * gap
         let startX = (bounds.width - rowW) * 0.5
-        let x = startX + CGFloat(col) * (size + gap)
-        let y = 10.0 + CGFloat(row) * (size + 10.0)
-        return NSRect(x: x, y: y, width: size, height: size)
+        return NSRect(x: startX + CGFloat(col) * (size + gap), y: 10.0 + CGFloat(row) * (size + 8.0), width: size, height: size)
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        for (i, color) in colors.enumerated() {
-            if swatchRect(at: i).insetBy(dx: -3, dy: -3).contains(point) {
-                onSelect(color)
+        let pt = convert(event.locationInWindow, from: nil)
+        for i in 0..<state.palette.count {
+            if swatchRect(at: i).insetBy(dx: -3, dy: -3).contains(pt) {
+                onSelectIndex(i)
                 return
             }
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bgPath = NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10)
         NSColor.black.withAlphaComponent(0.32).setFill()
-        bgPath.fill()
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
 
-        for (i, color) in colors.enumerated() {
+        for (i, color) in state.palette.enumerated() {
             let rect = swatchRect(at: i)
             let oval = NSBezierPath(ovalIn: rect)
-            color.setFill()
-            oval.fill()
-
-            if colorsMatch(color, selectedColor) {
-                NSColor.white.setStroke()
-                oval.lineWidth = 2.0
-                oval.stroke()
+            color.setFill(); oval.fill()
+            if i == state.activePaletteIndex {
+                NSColor.white.setStroke(); oval.lineWidth = 2.0; oval.stroke()
             } else {
-                NSColor.white.withAlphaComponent(0.22).setStroke()
-                oval.lineWidth = 0.75
-                oval.stroke()
+                NSColor.white.withAlphaComponent(0.22).setStroke(); oval.lineWidth = 0.75; oval.stroke()
             }
         }
-    }
-
-    private func colorsMatch(_ a: NSColor, _ b: NSColor) -> Bool {
-        guard let ca = a.usingColorSpace(.sRGB), let cb = b.usingColorSpace(.sRGB) else { return false }
-        return abs(ca.redComponent - cb.redComponent) < 0.01 &&
-               abs(ca.greenComponent - cb.greenComponent) < 0.01 &&
-               abs(ca.blueComponent - cb.blueComponent) < 0.01
     }
 }
 
@@ -1127,62 +1264,32 @@ final class ExitCapButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
-
         let clipRect = NSRect(x: 1.5, y: -22, width: bounds.width - 3, height: bounds.height + 20.5)
         NSBezierPath(roundedRect: clipRect, xRadius: 20.5, yRadius: 20.5).addClip()
-
-        let bgAlpha: CGFloat = isHovered ? 0.24 : 0.10
-        NSColor.systemRed.withAlphaComponent(bgAlpha).setFill()
+        NSColor.systemRed.withAlphaComponent(isHovered ? 0.24 : 0.10).setFill()
         bounds.fill()
 
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
         if let base = NSImage(systemSymbolName: "power", accessibilityDescription: "Quit")?.withSymbolConfiguration(config) {
             let tint = AppTheme.redAccent.withAlphaComponent(isHovered ? 1.0 : 0.82)
             let tinted = NSImage(size: base.size, flipped: false) { rect in
-                base.draw(in: rect)
-                tint.set()
-                rect.fill(using: .sourceAtop)
-                return true
+                base.draw(in: rect); tint.set(); rect.fill(using: .sourceAtop); return true
             }
-            let dest = NSRect(
-                x: (bounds.width - tinted.size.width) * 0.5,
-                y: (bounds.height - tinted.size.height) * 0.5,
-                width: tinted.size.width,
-                height: tinted.size.height
-            )
-            tinted.draw(in: dest)
+            tinted.draw(in: NSRect(x: (bounds.width - tinted.size.width) * 0.5, y: (bounds.height - tinted.size.height) * 0.5, width: tinted.size.width, height: tinted.size.height))
         }
-
         ctx.restoreGState()
     }
 }

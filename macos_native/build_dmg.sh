@@ -46,6 +46,7 @@ SOURCES=(
   "$SRC_DIR/LicenseManager.swift"
   "$SRC_DIR/GlobalHotKeyManager.swift"
   "$SRC_DIR/Models.swift"
+  "$SRC_DIR/PresenterHUDManager.swift"
   "$SRC_DIR/CanvasOverlayWindow.swift"
   "$SRC_DIR/ToolbarWindow.swift"
   "$SRC_DIR/SettingsWindow.swift"

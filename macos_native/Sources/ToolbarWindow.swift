@@ -42,6 +42,7 @@ final class ToolbarWindow: NSWindow {
     let toolbarView: ToolbarContainerView
     private let state: AppState
     private var dragGrabOffset: NSPoint?
+    private var currentSpaceDisplayID: CGDirectDisplayID?
 
     var onScreenChanged: ((NSScreen?) -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -55,15 +56,26 @@ final class ToolbarWindow: NSWindow {
         let initialHeight = toolbarView.requiredHeight()
 
         var origin: NSPoint
+        var initialScreen: NSScreen = screen
         if let saved = AppPreferences.shared.savedToolbarOrigin {
-            let allScreens = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
-            if !allScreens.isNull {
-                origin = NSPoint(
-                    x: max(allScreens.minX, min(saved.x, allScreens.maxX - ToolbarWindow.toolbarWidth)),
-                    y: max(allScreens.minY, min(saved.y, allScreens.maxY - initialHeight))
-                )
+            let savedCenter = NSPoint(x: saved.x + ToolbarWindow.toolbarWidth * 0.5, y: saved.y + initialHeight * 0.5)
+            if NSScreen.screensHaveSeparateSpaces {
+                let target = ToolbarWindow.screen(containingOrNearestTo: savedCenter) ?? screen
+                initialScreen = target
+                origin = ToolbarWindow.clampOrigin(saved, size: NSSize(width: ToolbarWindow.toolbarWidth, height: initialHeight), inside: target.frame)
             } else {
-                origin = saved
+                let allScreens = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
+                if !allScreens.isNull {
+                    origin = NSPoint(
+                        x: max(allScreens.minX, min(saved.x, allScreens.maxX - ToolbarWindow.toolbarWidth)),
+                        y: max(allScreens.minY, min(saved.y, allScreens.maxY - initialHeight))
+                    )
+                } else {
+                    origin = saved
+                }
+                if let matched = ToolbarWindow.screen(containingOrNearestTo: savedCenter) {
+                    initialScreen = matched
+                }
             }
         } else {
             let x = screen.visibleFrame.maxX - ToolbarWindow.toolbarWidth - 28.0
@@ -80,6 +92,8 @@ final class ToolbarWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
+
+        self.currentSpaceDisplayID = initialScreen.displayID
 
         self.isReleasedWhenClosed = false
         self.isOpaque = false
@@ -184,15 +198,43 @@ final class ToolbarWindow: NSWindow {
         toolbarView.toggleSection(section)
     }
 
+    private static func screen(containingOrNearestTo point: NSPoint) -> NSScreen? {
+        if let exact = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+            return exact
+        }
+        return NSScreen.screens.min(by: { a, b in
+            let dxA = max(a.frame.minX - point.x, 0, point.x - a.frame.maxX)
+            let dyA = max(a.frame.minY - point.y, 0, point.y - a.frame.maxY)
+            let dxB = max(b.frame.minX - point.x, 0, point.x - b.frame.maxX)
+            let dyB = max(b.frame.minY - point.y, 0, point.y - b.frame.maxY)
+            return (dxA * dxA + dyA * dyA) < (dxB * dxB + dyB * dyB)
+        })
+    }
+
+    private static func clampOrigin(_ origin: NSPoint, size: NSSize, inside rect: NSRect) -> NSPoint {
+        let maxX = max(rect.minX, rect.maxX - size.width)
+        let maxY = max(rect.minY, rect.maxY - size.height)
+        return NSPoint(
+            x: max(rect.minX, min(origin.x, maxX)),
+            y: max(rect.minY, min(origin.y, maxY))
+        )
+    }
+
     private func resizeToFitContent() {
         let desiredHeight = toolbarView.requiredHeight()
         if abs(self.frame.height - desiredHeight) > 0.5 {
             let topY = self.frame.maxY
+            var newOriginX = self.frame.origin.x
             var newOriginY = topY - desiredHeight
-            if let screenFrame = (self.screen ?? NSScreen.main)?.visibleFrame {
-                newOriginY = max(screenFrame.minY + 8.0, min(newOriginY, screenFrame.maxY - desiredHeight))
+            let activeScreen = self.screen ?? ToolbarWindow.screen(containingOrNearestTo: NSPoint(x: self.frame.midX, y: self.frame.midY)) ?? NSScreen.main
+            if let screen = activeScreen {
+                let vis = screen.visibleFrame
+                newOriginY = max(vis.minY + 8.0, min(newOriginY, vis.maxY - desiredHeight))
+                if NSScreen.screensHaveSeparateSpaces {
+                    newOriginX = max(screen.frame.minX, min(newOriginX, screen.frame.maxX - ToolbarWindow.toolbarWidth))
+                }
             }
-            let newFrame = NSRect(x: self.frame.origin.x, y: newOriginY, width: ToolbarWindow.toolbarWidth, height: desiredHeight)
+            let newFrame = NSRect(x: newOriginX, y: newOriginY, width: ToolbarWindow.toolbarWidth, height: desiredHeight)
             self.setFrame(newFrame, display: true, animate: false)
             self.toolbarView.frame = NSRect(origin: .zero, size: newFrame.size)
         }
@@ -202,12 +244,38 @@ final class ToolbarWindow: NSWindow {
     private func beginDrag(at screenPoint: NSPoint) {
         FloatingTooltipController.shared.hide()
         dragGrabOffset = NSPoint(x: screenPoint.x - frame.origin.x, y: screenPoint.y - frame.origin.y)
+        if currentSpaceDisplayID == nil {
+            currentSpaceDisplayID = (self.screen ?? ToolbarWindow.screen(containingOrNearestTo: screenPoint))?.displayID
+        }
     }
 
     private func updateDrag(to screenPoint: NSPoint) {
         guard let offset = dragGrabOffset else { return }
-        let previousScreen = self.screen
         var newOrigin = NSPoint(x: screenPoint.x - offset.x, y: screenPoint.y - offset.y)
+
+        if NSScreen.screensHaveSeparateSpaces, let targetScreen = ToolbarWindow.screen(containingOrNearestTo: screenPoint) {
+            // Keep the entire toolbar inside the active display's Space so macOS never clips it across a monitor seam
+            newOrigin = ToolbarWindow.clampOrigin(newOrigin, size: frame.size, inside: targetScreen.frame)
+            let targetID = targetScreen.displayID
+            if currentSpaceDisplayID != targetID {
+                // Re-home the borderless window into the destination display's Space so it renders visibly immediately
+                let wasVisible = self.isVisible
+                if wasVisible {
+                    super.orderOut(nil)
+                }
+                self.setFrameOrigin(newOrigin)
+                if wasVisible {
+                    self.orderFrontRegardless()
+                }
+                currentSpaceDisplayID = targetID
+                onScreenChanged?(targetScreen)
+            } else {
+                self.setFrameOrigin(newOrigin)
+            }
+            return
+        }
+
+        let previousScreen = self.screen
         let allScreensRect = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
         if !allScreensRect.isNull {
             newOrigin.x = max(allScreensRect.minX, min(newOrigin.x, allScreensRect.maxX - frame.width))
@@ -215,12 +283,29 @@ final class ToolbarWindow: NSWindow {
         }
         self.setFrameOrigin(newOrigin)
         if self.screen != previousScreen {
+            currentSpaceDisplayID = self.screen?.displayID
             onScreenChanged?(self.screen)
         }
     }
 
     private func endDrag() {
         dragGrabOffset = nil
+        if NSScreen.screensHaveSeparateSpaces {
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            if let targetScreen = ToolbarWindow.screen(containingOrNearestTo: center) {
+                let clamped = ToolbarWindow.clampOrigin(frame.origin, size: frame.size, inside: targetScreen.frame)
+                if currentSpaceDisplayID != targetScreen.displayID {
+                    let wasVisible = self.isVisible
+                    if wasVisible { super.orderOut(nil) }
+                    self.setFrameOrigin(clamped)
+                    if wasVisible { self.orderFrontRegardless() }
+                    currentSpaceDisplayID = targetScreen.displayID
+                    onScreenChanged?(targetScreen)
+                } else if abs(clamped.x - frame.origin.x) > 0.5 || abs(clamped.y - frame.origin.y) > 0.5 {
+                    self.setFrameOrigin(clamped)
+                }
+            }
+        }
         if AppPreferences.shared.rememberToolbarPosition {
             AppPreferences.shared.savedToolbarOrigin = frame.origin
         }
@@ -955,6 +1040,29 @@ final class DragHandleView: NSView {
         let downPoint = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         onDragStart?(downPoint)
         NSCursor.closedHand.push()
+
+        // Use an explicit event-tracking loop so re-homing the window across macOS separate Spaces
+        // via orderOut/orderFrontRegardless never interrupts the drag stream.
+        while isDragging {
+            guard let next = NSApp.nextEvent(
+                matching: [.leftMouseDragged, .leftMouseUp],
+                until: .distantFuture,
+                inMode: .eventTracking,
+                dequeue: true
+            ) else {
+                break
+            }
+            if next.type == .leftMouseDragged {
+                onDragMove?(NSEvent.mouseLocation)
+            } else if next.type == .leftMouseUp {
+                onDragMove?(NSEvent.mouseLocation)
+                break
+            }
+        }
+
+        isDragging = false
+        onDragEnd?()
+        NSCursor.pop()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -1472,6 +1580,7 @@ final class FloatingTooltipController {
     private var activeAnchorRect: NSRect?
     private var activeText: String = ""
     private var lastHideTime: TimeInterval = 0
+    private var currentSpaceDisplayID: CGDirectDisplayID?
 
     private init() {
         self.tooltipView = FloatingTooltipView(frame: NSRect(x: 0, y: 0, width: 120, height: 26))
@@ -1597,6 +1706,11 @@ final class FloatingTooltipController {
         originY = max(visibleFrame.minY + edgeMargin, min(originY, visibleFrame.maxY - size.height - edgeMargin))
 
         let targetFrame = NSRect(x: round(originX), y: originY, width: size.width, height: size.height)
+        let targetDisplayID = screen?.displayID
+        if NSScreen.screensHaveSeparateSpaces && currentSpaceDisplayID != targetDisplayID {
+            panel.orderOut(nil)
+            currentSpaceDisplayID = targetDisplayID
+        }
         panel.setFrame(targetFrame, display: false)
         tooltipView.frame = NSRect(origin: .zero, size: targetFrame.size)
         tooltipView.needsDisplay = true
@@ -1605,11 +1719,11 @@ final class FloatingTooltipController {
     }
 }
 
-private final class FloatingTooltipPanel: NSPanel {
+private final class FloatingTooltipPanel: NSWindow {
     init(contentView: NSView) {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 120, height: 26),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
@@ -1654,6 +1768,9 @@ private final class FloatingTooltipView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.setFill()
+        bounds.fill(using: .copy)
+
         let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
         let path = NSBezierPath(roundedRect: rect, xRadius: 7.0, yRadius: 7.0)
         AppTheme.tooltipBg.setFill()

@@ -36,8 +36,15 @@ final class CanvasOverlayWindow: NSWindow {
 
     func syncWithState(_ state: AppState, targetScreen: NSScreen?) {
         if let screen = targetScreen, self.frame != screen.frame {
+            let wasVisible = self.isVisible
+            if wasVisible && NSScreen.screensHaveSeparateSpaces {
+                self.orderOut(nil)
+            }
             self.setFrame(screen.frame, display: true)
             self.canvasView.frame = NSRect(origin: .zero, size: screen.frame.size)
+            if wasVisible && NSScreen.screensHaveSeparateSpaces {
+                self.orderFrontRegardless()
+            }
         }
         let capture = state.shouldCaptureCanvasEvents
         self.ignoresMouseEvents = !capture
@@ -869,7 +876,7 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         }
 
         // 8. PLUS: Eyedropper loupe
-        if state.activeTool == .eyedropper, let ep = state.eyedropperPoint, let color = state.eyedropperPreviewColor {
+        if state.activeTool == .eyedropper && displayID == state.activeDisplayID, let ep = state.eyedropperPoint, let color = state.eyedropperPreviewColor {
             drawEyedropperPreview(at: ep, color: color, in: ctx)
         }
 

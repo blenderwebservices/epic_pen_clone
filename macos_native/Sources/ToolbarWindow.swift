@@ -81,10 +81,12 @@ final class ToolbarWindow: NSWindow {
             defer: false
         )
 
+        self.isReleasedWhenClosed = false
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = true
-        self.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
+        // Always 1 level above CanvasOverlayWindow so the toolbar remains clickable over every overlay
+        self.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) - 1)
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.isMovableByWindowBackground = false
         self.contentView = toolbarView
@@ -117,6 +119,14 @@ final class ToolbarWindow: NSWindow {
             state.activeTool = .cursor
             return
         }
+        if state.isMagnifierVisible {
+            if event.keyCode == 126 || event.charactersIgnoringModifiers == "+" || event.charactersIgnoringModifiers == "=" {
+                state.stepMagnifierZoom(direction: 1.0); return
+            }
+            if event.keyCode == 125 || event.charactersIgnoringModifiers == "-" {
+                state.stepMagnifierZoom(direction: -1.0); return
+            }
+        }
         if state.isSpotlightVisible {
             if event.keyCode == 126 || event.charactersIgnoringModifiers == "+" || event.charactersIgnoringModifiers == "=" {
                 state.adjustSpotlightRadius(by: 20.0); return
@@ -132,6 +142,10 @@ final class ToolbarWindow: NSWindow {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if state.isMagnifierVisible {
+            state.handleMagnifierScroll(event: event)
+            return
+        }
         let rawDelta: CGFloat
         if event.hasPreciseScrollingDeltas {
             rawDelta = event.scrollingDeltaY * 1.5
@@ -142,10 +156,6 @@ final class ToolbarWindow: NSWindow {
         if rawDelta != 0 {
             if state.isBreakTimerActive {
                 state.adjustBreakTimer(minutesDelta: rawDelta > 0 ? 1 : -1)
-                return
-            }
-            if state.isMagnifierVisible {
-                state.adjustMagnifierZoom(by: rawDelta > 0 ? 0.25 : -0.25)
                 return
             }
             if state.isSpotlightVisible {

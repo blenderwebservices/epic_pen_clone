@@ -7,11 +7,11 @@
 	<key>CFBundleDisplayName</key>
 	<string>penScreen</string>
 	<key>CFBundleExecutable</key>
-	<string>epic_pen_clone</string>
+	<string>penScreen</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.example.epicPenClone</string>
+	<string>com.example.penScreen</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

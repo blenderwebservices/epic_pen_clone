@@ -176,6 +176,7 @@ final class AppPreferences {
         static let breakTimerMinutes = "penScreen.prefs.breakTimerMinutes"
         static let breakTimerTitle = "penScreen.prefs.breakTimerTitle"
         static let magnifierZoom = "penScreen.prefs.magnifierZoom"
+        static let magnifierZoomStep = "penScreen.prefs.magnifierZoomStep"
         static let magnifierRadius = "penScreen.prefs.magnifierRadius"
         static let textFontSize = "penScreen.prefs.textFontSize"
         static let pixelateBlockSize = "penScreen.prefs.pixelateBlockSize"
@@ -302,6 +303,14 @@ final class AppPreferences {
         set { defaults.set(Double(min(6.0, max(1.5, newValue))), forKey: Keys.magnifierZoom) }
     }
 
+    var magnifierZoomStep: CGFloat {
+        get {
+            let v = defaults.double(forKey: Keys.magnifierZoomStep)
+            return v >= 0.05 ? CGFloat(min(2.0, v)) : 0.25
+        }
+        set { defaults.set(Double(min(2.0, max(0.05, newValue))), forKey: Keys.magnifierZoomStep) }
+    }
+
     var magnifierRadius: CGFloat {
         get {
             let v = defaults.double(forKey: Keys.magnifierRadius)
@@ -374,7 +383,7 @@ final class AppPreferences {
     private var launchAgentURL: URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        return dir.appendingPathComponent("com.example.epicPenClone.plist")
+        return dir.appendingPathComponent("com.example.penScreen.plist")
     }
 
     private func applyLaunchAtLoginAgent(enabled: Bool) {
@@ -384,14 +393,14 @@ final class AppPreferences {
             return
         }
 
-        let execPath = Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments.first ?? "/Applications/epic_pen_clone.app/Contents/MacOS/epic_pen_clone"
+        let execPath = Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments.first ?? "/Applications/penScreen.app/Contents/MacOS/penScreen"
         var args = [execPath]
         if launchMinimized {
             args.append("--minimized")
         }
 
         let plist: [String: Any] = [
-            "Label": "com.example.epicPenClone",
+            "Label": "com.example.penScreen",
             "ProgramArguments": args,
             "RunAtLoad": true,
             "KeepAlive": false,

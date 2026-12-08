@@ -6,16 +6,16 @@ import 'screen_share/screen_share.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const EpicPenCloneApp());
+  runApp(const PenScreenApp());
 }
 
-class EpicPenCloneApp extends StatelessWidget {
-  const EpicPenCloneApp({super.key});
+class PenScreenApp extends StatelessWidget {
+  const PenScreenApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Epic Pen Clone',
+      title: 'penScreen',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: Colors.transparent,
@@ -63,7 +63,7 @@ class EpicPenHome extends StatefulWidget {
 }
 
 class _EpicPenHomeState extends State<EpicPenHome> {
-  static const MethodChannel _channel = MethodChannel('com.epicpenclone.overlay/window');
+  static const MethodChannel _channel = MethodChannel('com.penscreen.overlay/window');
 
   // Window State
   Size screenSize = const Size(1920, 1080);

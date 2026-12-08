@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var toolbarWindow: ToolbarWindow!
     private var settingsController: SettingsWindowController?
     private var presenterHUDManager: PresenterHUDManager!
+    private var crossDisplayHoverMonitors: [Any] = []
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var isToolbarHidden: Bool = false
@@ -34,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.activeCanvasWindow()?.makeKey()
                 }
             }
+            self.updateCrossDisplayHoverMonitors()
             if !self.isToolbarHidden {
                 self.toolbarWindow.orderFrontRegardless()
             }
@@ -128,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopCrossDisplayHoverMonitors()
         presenterHUDManager?.stop()
         GlobalHotKeyManager.shared.unregisterAll()
     }
@@ -172,8 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let desiredIDs = Set(screens.map { $0.displayID })
 
-        // Close canvases for removed/inactive monitors
+        // Safely close canvases for removed/inactive monitors (isReleasedWhenClosed = false prevents double-free)
         for (id, win) in canvasWindows where !desiredIDs.contains(id) {
+            win.canvasView.stopTimers()
             win.orderOut(nil)
             win.close()
             canvasWindows.removeValue(forKey: id)
@@ -226,6 +230,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func captureMagnifierSnapshots() {
         for (id, win) in canvasWindows {
             state.canvasData(for: id).magnifierSnapshot = win.captureScreenBelow()
+        }
+    }
+
+    // MARK: - Cross-Monitor Live Tracking for Magnifier & Spotlight
+
+    private func updateCrossDisplayHoverMonitors() {
+        let needsTracking = (state.activeTool == .magnifier && !state.isMagnifierPinned) || state.isSpotlightTrackingMouse
+        if needsTracking && crossDisplayHoverMonitors.isEmpty {
+            let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+            if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] ev in
+                self?.syncHoverAcrossDisplays()
+                return ev
+            }) {
+                crossDisplayHoverMonitors.append(local)
+            }
+            if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+                self?.syncHoverAcrossDisplays()
+            }) {
+                crossDisplayHoverMonitors.append(global)
+            }
+            syncHoverAcrossDisplays()
+        } else if !needsTracking && !crossDisplayHoverMonitors.isEmpty {
+            stopCrossDisplayHoverMonitors()
+        }
+    }
+
+    private func stopCrossDisplayHoverMonitors() {
+        for m in crossDisplayHoverMonitors {
+            NSEvent.removeMonitor(m)
+        }
+        crossDisplayHoverMonitors.removeAll()
+    }
+
+    private func syncHoverAcrossDisplays() {
+        let mouseLoc = NSEvent.mouseLocation
+        guard let targetWin = canvasWindows.values.first(where: { $0.frame.contains(mouseLoc) }) else {
+            return
+        }
+        let winPt = targetWin.convertPoint(fromScreen: mouseLoc)
+        let viewPt = targetWin.canvasView.convert(winPt, from: nil)
+        if state.activeDisplayID != targetWin.displayID {
+            state.activeDisplayID = targetWin.displayID
+        }
+        if state.activeTool == .magnifier && !state.isMagnifierPinned {
+            state.magnifierCenter = viewPt
+        }
+        if state.isSpotlightTrackingMouse {
+            state.spotlightCenter = viewPt
         }
     }
 
@@ -466,12 +518,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func captureRegionScreenshot(viewRect: CGRect, on screen: NSScreen, prefix: String = "penScreen-region") {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        let sf = screen.frame
-        let screenTopY = primaryHeight - (sf.origin.y + sf.height)
+        let displayBounds = CGDisplayBounds(screen.displayID)
         let cgRect = CGRect(
-            x: sf.origin.x + viewRect.origin.x,
-            y: screenTopY + viewRect.origin.y,
+            x: displayBounds.origin.x + viewRect.origin.x,
+            y: displayBounds.origin.y + viewRect.origin.y,
             width: viewRect.width,
             height: viewRect.height
         )

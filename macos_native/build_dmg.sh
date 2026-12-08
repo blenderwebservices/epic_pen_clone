@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DIR="$ROOT_DIR/macos_native/Sources"
 OUT_DIR="$ROOT_DIR/build/macos_native"
 DIST_DIR="$ROOT_DIR/dist"
-APP_BUNDLE="$OUT_DIR/epic_pen_clone.app"
+APP_BUNDLE="$OUT_DIR/penScreen.app"
 VERSION_FILE="$ROOT_DIR/VERSION_SEQ"
 ENTITLEMENTS="$ROOT_DIR/macos_native/Release.entitlements"
 ICONSET_SRC="$ROOT_DIR/macos/Runner/Assets.xcassets/AppIcon.appiconset"
@@ -63,7 +63,7 @@ xcrun swiftc \
   -framework Carbon \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
-  -o "$OUT_DIR/epic_pen_clone_x86_64"
+  -o "$OUT_DIR/pen_screen_x86_64"
 
 echo "=== Compiling arm64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal) ==="
 xcrun swiftc \
@@ -74,25 +74,25 @@ xcrun swiftc \
   -framework Carbon \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
-  -o "$OUT_DIR/epic_pen_clone_arm64"
+  -o "$OUT_DIR/pen_screen_arm64"
 
 echo "=== Creating universal binary ==="
 lipo -create \
-  "$OUT_DIR/epic_pen_clone_x86_64" \
-  "$OUT_DIR/epic_pen_clone_arm64" \
-  -output "$APP_BUNDLE/Contents/MacOS/epic_pen_clone"
+  "$OUT_DIR/pen_screen_x86_64" \
+  "$OUT_DIR/pen_screen_arm64" \
+  -output "$APP_BUNDLE/Contents/MacOS/penScreen"
 
-rm -f "$OUT_DIR/epic_pen_clone_x86_64" "$OUT_DIR/epic_pen_clone_arm64"
-chmod +x "$APP_BUNDLE/Contents/MacOS/epic_pen_clone"
+rm -f "$OUT_DIR/pen_screen_x86_64" "$OUT_DIR/pen_screen_arm64"
+chmod +x "$APP_BUNDLE/Contents/MacOS/penScreen"
 
 echo "=== Verifying linked libraries (ensuring zero Metal dependency) ==="
-lipo -info "$APP_BUNDLE/Contents/MacOS/epic_pen_clone"
-otool -L "$APP_BUNDLE/Contents/MacOS/epic_pen_clone"
-if otool -L "$APP_BUNDLE/Contents/MacOS/epic_pen_clone" | grep -qiE "Metal\.framework|MetalKit\.framework"; then
+lipo -info "$APP_BUNDLE/Contents/MacOS/penScreen"
+otool -L "$APP_BUNDLE/Contents/MacOS/penScreen"
+if otool -L "$APP_BUNDLE/Contents/MacOS/penScreen" | grep -qiE "Metal\.framework|MetalKit\.framework"; then
   echo "ERROR: Metal.framework was unexpectedly linked!"
   exit 1
 fi
-if nm -u "$APP_BUNDLE/Contents/MacOS/epic_pen_clone" 2>/dev/null | grep -qiE "MTLCreate|MTLCopyAllDevices"; then
+if nm -u "$APP_BUNDLE/Contents/MacOS/penScreen" 2>/dev/null | grep -qiE "MTLCreate|MTLCopyAllDevices"; then
   echo "ERROR: Direct Metal API symbol reference detected!"
   exit 1
 fi
@@ -123,14 +123,14 @@ codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" 2>&1
 
 echo "=== Creating compressed DMG ==="
-STAGE="$(mktemp -d /tmp/epic_pen_native_dmg.XXXXXX)"
+STAGE="$(mktemp -d /tmp/pen_screen_native_dmg.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP_BUNDLE" "$STAGE/epic_pen_clone.app"
+ditto "$APP_BUNDLE" "$STAGE/penScreen.app"
 ln -s /Applications "$STAGE/Applications"
 
 rm -f "$DMG_OUT"
 hdiutil create \
-  -volname "Epic Pen Clone" \
+  -volname "penScreen" \
   -srcfolder "$STAGE" \
   -ov \
   -format UDZO \
@@ -139,5 +139,5 @@ hdiutil create \
 
 xattr -c "$DMG_OUT"
 hdiutil verify "$DMG_OUT"
-ls -lh "$APP_BUNDLE/Contents/MacOS/epic_pen_clone" "$DMG_OUT"
+ls -lh "$APP_BUNDLE/Contents/MacOS/penScreen" "$DMG_OUT"
 shasum -a 256 "$DMG_OUT"

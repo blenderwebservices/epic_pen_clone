@@ -14,10 +14,12 @@ final class CanvasOverlayWindow: NSWindow {
             defer: false
         )
 
+        self.isReleasedWhenClosed = false
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false
-        self.level = .statusBar
+        // Place above floating, popUpMenu, statusBar, PiP, and other always-on-top windows
+        self.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) - 2)
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         self.acceptsMouseMovedEvents = true
         self.ignoresMouseEvents = !state.shouldCaptureCanvasEvents
@@ -53,17 +55,8 @@ final class CanvasOverlayWindow: NSWindow {
     }
 
     func captureScreenBelow() -> CGImage? {
-        guard let screen = self.screen ?? NSScreen.screens.first(where: { $0.displayID == displayID }) ?? NSScreen.main else {
-            return nil
-        }
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        let sf = screen.frame
-        let cgRect = CGRect(
-            x: sf.origin.x,
-            y: primaryHeight - (sf.origin.y + sf.height),
-            width: sf.width,
-            height: sf.height
-        )
+        let cgRect = CGDisplayBounds(displayID)
+        guard !cgRect.isEmpty else { return nil }
         return CGWindowListCreateImage(
             cgRect,
             .optionOnScreenBelowWindow,
@@ -100,6 +93,15 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
     }
 
+    deinit {
+        stopTimers()
+    }
+
+    func stopTimers() {
+        laserTimer?.invalidate()
+        laserTimer = nil
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -115,7 +117,7 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -132,16 +134,18 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
 
     func syncSpotlightToCurrentMouse() {
         if let pt = currentMouseInView() {
+            state.activeDisplayID = displayID
             state.spotlightCenter = pt
-        } else if state.spotlightCenter == nil {
+        } else if displayID == state.activeDisplayID && state.spotlightCenter == nil {
             state.spotlightCenter = CGPoint(x: bounds.midX, y: bounds.midY)
         }
     }
 
     func syncMagnifierToCurrentMouse() {
         if let pt = currentMouseInView() {
+            state.activeDisplayID = displayID
             state.magnifierCenter = pt
-        } else if state.magnifierCenter == nil {
+        } else if displayID == state.activeDisplayID && state.magnifierCenter == nil {
             state.magnifierCenter = CGPoint(x: bounds.midX, y: bounds.midY)
         }
     }
@@ -160,15 +164,32 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
 
     // MARK: - Pointer & Scroll Events
 
+    override func mouseEntered(with event: NSEvent) {
+        handleCrossDisplayHover(at: convert(event.locationInWindow, from: nil))
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
+        handleCrossDisplayHover(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private func handleCrossDisplayHover(at pt: CGPoint) {
+        guard bounds.contains(pt) else { return }
         if state.isSpotlightTrackingMouse {
+            if state.activeDisplayID != displayID {
+                state.activeDisplayID = displayID
+            }
             state.spotlightCenter = pt
         }
         if state.activeTool == .magnifier && !state.isMagnifierPinned {
+            if state.activeDisplayID != displayID {
+                state.activeDisplayID = displayID
+            }
             state.magnifierCenter = pt
         }
         if state.activeTool == .eyedropper {
+            if state.activeDisplayID != displayID {
+                state.activeDisplayID = displayID
+            }
             state.eyedropperPoint = pt
             state.eyedropperPreviewColor = sampleColorAt(viewPoint: pt)
         }
@@ -185,6 +206,11 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if state.isMagnifierVisible {
+            state.handleMagnifierScroll(event: event)
+            return
+        }
+
         let rawDelta: CGFloat
         if event.hasPreciseScrollingDeltas {
             rawDelta = event.scrollingDeltaY * 1.5
@@ -196,11 +222,6 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
 
         if state.isBreakTimerActive {
             state.adjustBreakTimer(minutesDelta: rawDelta > 0 ? 1 : -1)
-            return
-        }
-        if state.isMagnifierVisible {
-            state.adjustMagnifierZoom(by: rawDelta > 0 ? 0.25 : -0.25)
-            state.showHUD("Zoom lupa: \(String(format: "%.1f×", state.magnifierZoom))", duration: 0.9)
             return
         }
         if state.isSpotlightVisible {
@@ -234,11 +255,18 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         }
 
         if state.activeTool == .magnifier {
+            state.activeDisplayID = displayID
             state.magnifierCenter = point
+            if !state.isMagnifierPinned {
+                // Capture a fresh full snapshot of this display right when pinning so annotations over it stay crisp
+                if let overlayWin = window as? CanvasOverlayWindow {
+                    data.magnifierSnapshot = overlayWin.captureScreenBelow()
+                }
+            }
             state.isMagnifierPinned.toggle()
             state.showHUD(state.isMagnifierPinned
                 ? "Lupa fijada — selecciona una herramienta para dibujar encima"
-                : "Lupa liberada — sigue al cursor")
+                : "Lupa liberada — sigue al cursor en vivo")
             return
         }
 
@@ -506,6 +534,17 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
             }
         }
 
+        if state.isMagnifierVisible {
+            if event.keyCode == 126 || event.charactersIgnoringModifiers == "+" || event.charactersIgnoringModifiers == "=" {
+                state.stepMagnifierZoom(direction: 1.0)
+                return
+            }
+            if event.keyCode == 125 || event.charactersIgnoringModifiers == "-" {
+                state.stepMagnifierZoom(direction: -1.0)
+                return
+            }
+        }
+
         if state.isSpotlightVisible {
             if event.keyCode == 126 || event.charactersIgnoringModifiers == "+" || event.charactersIgnoringModifiers == "=" {
                 state.adjustSpotlightRadius(by: 20.0)
@@ -583,13 +622,11 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
     // MARK: - Pixelation & Color Sampling (Pure CoreGraphics, Zero Metal)
 
     private func cgScreenRect(forViewRect rect: CGRect) -> CGRect? {
-        guard let screen = window?.screen ?? NSScreen.main else { return nil }
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
-        let sf = screen.frame
-        let screenTopY = primaryHeight - (sf.origin.y + sf.height)
+        let displayBounds = CGDisplayBounds(displayID)
+        guard !displayBounds.isEmpty else { return nil }
         return CGRect(
-            x: sf.origin.x + rect.origin.x,
-            y: screenTopY + rect.origin.y,
+            x: displayBounds.origin.x + rect.origin.x,
+            y: displayBounds.origin.y + rect.origin.y,
             width: rect.width,
             height: rect.height
         )
@@ -1172,16 +1209,41 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         ctx.addPath(circlePath)
         ctx.clip()
 
-        if let snap = data.magnifierSnapshot ?? data.frozenImage {
+        let sampleViewW = lensRect.width / zoom
+        let sampleViewH = lensRect.height / zoom
+        let sampleViewRect = CGRect(
+            x: center.x - sampleViewW * 0.5,
+            y: center.y - sampleViewH * 0.5,
+            width: sampleViewW,
+            height: sampleViewH
+        )
+
+        var renderedLive = false
+        if !state.isMagnifierPinned, let win = window, let cgPatchRect = cgScreenRect(forViewRect: sampleViewRect) {
+            if let livePatch = CGWindowListCreateImage(
+                cgPatchRect,
+                .optionOnScreenBelowWindow,
+                CGWindowID(win.windowNumber),
+                [.bestResolution]
+            ) {
+                ctx.saveGState()
+                ctx.translateBy(x: lensRect.minX, y: lensRect.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.interpolationQuality = .high
+                ctx.draw(livePatch, in: CGRect(origin: .zero, size: lensRect.size))
+                ctx.restoreGState()
+                renderedLive = true
+            }
+        }
+
+        if !renderedLive, let snap = data.magnifierSnapshot ?? data.frozenImage {
             let scaleX = CGFloat(snap.width) / max(1, bounds.width)
             let scaleY = CGFloat(snap.height) / max(1, bounds.height)
-            let srcW = (lensRect.width / zoom) * scaleX
-            let srcH = (lensRect.height / zoom) * scaleY
             let srcRect = CGRect(
-                x: center.x * scaleX - srcW * 0.5,
-                y: center.y * scaleY - srcH * 0.5,
-                width: srcW,
-                height: srcH
+                x: sampleViewRect.origin.x * scaleX,
+                y: sampleViewRect.origin.y * scaleY,
+                width: sampleViewRect.width * scaleX,
+                height: sampleViewRect.height * scaleY
             )
             if let cropped = snap.cropping(to: srcRect) {
                 ctx.saveGState()
@@ -1200,7 +1262,7 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         ctx.setLineWidth(3.0)
         ctx.strokeEllipse(in: lensRect)
 
-        let zoomLabel = String(format: "%.1f×", zoom) as NSString
+        let zoomLabel = state.formattedMagnifierZoom as NSString
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
             .foregroundColor: NSColor.white,

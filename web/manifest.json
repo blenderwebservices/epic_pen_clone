@@ -1,6 +1,6 @@
 {
-    "name": "epic_pen_clone",
-    "short_name": "epic_pen_clone",
+    "name": "penScreen",
+    "short_name": "penScreen",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

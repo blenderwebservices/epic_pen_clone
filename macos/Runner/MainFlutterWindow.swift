@@ -24,7 +24,7 @@ class MainFlutterWindow: NSWindow {
 
     // Setup MethodChannel for window manipulation
     let channel = FlutterMethodChannel(
-      name: "com.epicpenclone.overlay/window",
+      name: "com.penscreen.overlay/window",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     

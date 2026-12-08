@@ -270,6 +270,18 @@ final class AppState {
             notifyCanvasOnly()
         }
     }
+    var magnifierZoomStep: CGFloat {
+        get { AppPreferences.shared.magnifierZoomStep }
+        set { AppPreferences.shared.magnifierZoomStep = newValue }
+    }
+    var formattedMagnifierZoom: String {
+        let step = magnifierZoomStep
+        let decimals = (abs(step - 0.25) < 0.01) ? 2 : 1
+        return String(format: "%.\(decimals)f×", magnifierZoom)
+    }
+    private var magnifierScrollAccumulator: CGFloat = 0.0
+    private var lastMagnifierScrollTime: TimeInterval = 0.0
+    private var lastDiscreteMagnifierStepTime: TimeInterval = 0.0
     var isMagnifierPinned: Bool = false {
         didSet { notifyChange() }
     }
@@ -413,7 +425,7 @@ final class AppState {
         }
         if tool == .magnifier {
             onRequestMagnifierCapture?()
-            showHUD("Lupa [PLUS] — Scroll: zoom (\(String(format: "%.1f×", magnifierZoom))) · Clic: fijar · Esc: salir")
+            showHUD("Lupa [PLUS] — Scroll: zoom (\(formattedMagnifierZoom), paso \(formattedStepLabel)) · Clic: fijar · Esc: salir")
         } else if tool == .text {
             showHUD("Texto rápido [PLUS] — Haz clic en pantalla y escribe (Enter para confirmar)")
         } else if tool == .pixelate {
@@ -562,6 +574,74 @@ final class AppState {
 
     func adjustSpotlightDim(by delta: CGFloat) {
         spotlightDimAlpha = max(0.25, min(0.92, spotlightDimAlpha + delta))
+    }
+
+    var formattedStepLabel: String {
+        let step = magnifierZoomStep
+        if abs(step - 0.25) < 0.01 { return "0.25×" }
+        return String(format: "%.1f×", step)
+    }
+
+    func stepMagnifierZoom(direction: CGFloat) {
+        guard direction != 0 else { return }
+        let step = magnifierZoomStep
+        let sign: CGFloat = direction > 0 ? 1.0 : -1.0
+        let rawNext = magnifierZoom + sign * step
+        let snapped = (rawNext / step).rounded() * step
+        let clamped = max(1.5, min(6.0, snapped))
+        if abs(clamped - magnifierZoom) > 0.001 {
+            magnifierZoom = clamped
+            showHUD("Zoom lupa: \(formattedMagnifierZoom) (paso \(formattedStepLabel))", duration: 0.9)
+        }
+    }
+
+    func handleMagnifierScroll(event: NSEvent) {
+        // Ignore momentum/inertia events (trackpad, Magic Mouse, Mac Mouse Fix, Mos)
+        guard event.momentumPhase.isEmpty else { return }
+
+        if event.phase == .ended || event.phase == .cancelled {
+            magnifierScrollAccumulator = 0.0
+            return
+        }
+
+        let now = CACurrentMediaTime()
+        if event.phase == .began || (now - lastMagnifierScrollTime) > 0.25 {
+            magnifierScrollAccumulator = 0.0
+        }
+        lastMagnifierScrollTime = now
+
+        // Enforce a predictable cadence (~7 steps/sec max) so scroll-smoothing apps
+        // (Mac Mouse Fix, Mos, SmoothScroll) or fast flicks never skip multiple zoom levels at once.
+        let minStepInterval: TimeInterval = 0.14
+
+        if event.hasPreciseScrollingDeltas {
+            let dy = event.scrollingDeltaY
+            guard dy != 0 else { return }
+
+            // If we just stepped, absorb residual smoothed frames without banking them
+            if (now - lastDiscreteMagnifierStepTime) < minStepInterval {
+                return
+            }
+
+            if (dy > 0 && magnifierScrollAccumulator < 0) || (dy < 0 && magnifierScrollAccumulator > 0) {
+                magnifierScrollAccumulator = 0.0
+            }
+            magnifierScrollAccumulator += dy
+
+            let threshold: CGFloat = 36.0
+            if abs(magnifierScrollAccumulator) >= threshold {
+                let dir: CGFloat = magnifierScrollAccumulator > 0 ? 1.0 : -1.0
+                magnifierScrollAccumulator = 0.0
+                lastDiscreteMagnifierStepTime = now
+                stepMagnifierZoom(direction: dir)
+            }
+        } else {
+            let raw = (event.scrollingDeltaY != 0) ? event.scrollingDeltaY : event.deltaY
+            guard raw != 0 else { return }
+            guard (now - lastDiscreteMagnifierStepTime) >= minStepInterval else { return }
+            lastDiscreteMagnifierStepTime = now
+            stepMagnifierZoom(direction: raw > 0 ? 1.0 : -1.0)
+        }
     }
 
     func adjustMagnifierZoom(by delta: CGFloat) {

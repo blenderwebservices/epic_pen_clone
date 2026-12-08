@@ -28,6 +28,7 @@ final class SettingsWindowController: NSWindowController {
     private var timerTitleField: NSTextField!
     private var magZoomSlider: NSSlider!
     private var magZoomLabel: NSTextField!
+    private var magZoomStepSegment: NSSegmentedControl!
     private var textFontSlider: NSSlider!
     private var textFontLabel: NSTextField!
     private var pixelBlockSlider: NSSlider!
@@ -49,6 +50,7 @@ final class SettingsWindowController: NSWindowController {
     private var licenseFeedbackLabel: NSTextField!
 
     private let selectablePlans: [LicensePlan] = [.proSubscription, .proLifetime, .plusSubscription, .plusLifetime]
+    private let magnifierStepOptions: [CGFloat] = [0.1, 0.25, 0.5, 1.0]
 
     init(state: AppState, onHotkeysUpdated: @escaping (Bool) -> Void, onMultiMonitorChanged: @escaping () -> Void) {
         self.state = state
@@ -63,7 +65,7 @@ final class SettingsWindowController: NSWindowController {
         )
         window.title = "penScreen — Ajustes, Plus y Licencias"
         window.isReleasedWhenClosed = false
-        window.level = .floating
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)) - 1)
         window.center()
 
         super.init(window: window)
@@ -268,7 +270,16 @@ final class SettingsWindowController: NSWindowController {
         magZoomLabel.alignment = .right
         magZoomLabel.frame = NSRect(x: 450, y: y, width: 70, height: 18)
         view.addSubview(magZoomLabel)
-        y += 32
+        y += 26
+
+        let stepLbl = makeLabel("Intervalo de zoom (Scroll / ±):", size: 12, weight: .medium)
+        stepLbl.frame = NSRect(x: 20, y: y + 2, width: 210, height: 18)
+        view.addSubview(stepLbl)
+
+        magZoomStepSegment = NSSegmentedControl(labels: ["0.1×", "0.25×", "0.5×", "1.0×"], trackingMode: .selectOne, target: self, action: #selector(magZoomStepChanged))
+        magZoomStepSegment.frame = NSRect(x: 230, y: y - 2, width: 290, height: 24)
+        view.addSubview(magZoomStepSegment)
+        y += 30
 
         // Block 2: Annotation
         let annotHeader = makeLabel("Bloque 2 — Anotación y privacidad", size: 12.5, weight: .semibold)
@@ -495,7 +506,10 @@ final class SettingsWindowController: NSWindowController {
         timerMinsLabel.stringValue = "\(prefs.breakTimerMinutes) min"
         timerTitleField.stringValue = prefs.breakTimerTitle
         magZoomSlider.doubleValue = Double(prefs.magnifierZoom)
-        magZoomLabel.stringValue = String(format: "%.1f×", prefs.magnifierZoom)
+        magZoomLabel.stringValue = state.formattedMagnifierZoom
+        let currentStep = prefs.magnifierZoomStep
+        let bestIdx = magnifierStepOptions.enumerated().min(by: { abs($0.element - currentStep) < abs($1.element - currentStep) })?.offset ?? 1
+        magZoomStepSegment.selectedSegment = bestIdx
         textFontSlider.doubleValue = Double(prefs.textFontSize)
         textFontLabel.stringValue = "\(Int(round(prefs.textFontSize))) pt"
         pixelBlockSlider.integerValue = prefs.pixelateBlockSize
@@ -589,9 +603,9 @@ final class SettingsWindowController: NSWindowController {
         AppPreferences.shared.breakTimerMinutes = mins
         timerMinsLabel.stringValue = "\(mins) min"
 
-        let zoom = CGFloat((magZoomSlider.doubleValue * 2.0).rounded() / 2.0)
+        let zoom = CGFloat((magZoomSlider.doubleValue * 4.0).rounded() / 4.0)
         AppPreferences.shared.magnifierZoom = zoom
-        magZoomLabel.stringValue = String(format: "%.1f×", zoom)
+        magZoomLabel.stringValue = state.formattedMagnifierZoom
 
         let fontSz = CGFloat(textFontSlider.integerValue)
         AppPreferences.shared.textFontSize = fontSz
@@ -610,6 +624,13 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func timerTitleEdited() {
         AppPreferences.shared.breakTimerTitle = timerTitleField.stringValue
+        state.notifyCanvasOnly()
+    }
+
+    @objc private func magZoomStepChanged() {
+        let idx = max(0, min(magnifierStepOptions.count - 1, magZoomStepSegment.selectedSegment))
+        AppPreferences.shared.magnifierZoomStep = magnifierStepOptions[idx]
+        magZoomLabel.stringValue = state.formattedMagnifierZoom
         state.notifyCanvasOnly()
     }
 

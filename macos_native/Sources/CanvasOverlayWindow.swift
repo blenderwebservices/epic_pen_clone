@@ -1518,7 +1518,7 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         ctx.saveGState()
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: AppTheme.hudText,
         ]
         let ns = text as NSString
         let textSize = ns.size(withAttributes: attrs)
@@ -1526,13 +1526,13 @@ final class CanvasDrawingView: NSView, NSTextFieldDelegate {
         let pillH = textSize.height + 18
         let pillRect = CGRect(x: (bounds.width - pillW) * 0.5, y: 44.0, width: pillW, height: pillH)
 
-        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: NSColor.black.withAlphaComponent(0.4).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: NSColor.black.withAlphaComponent(0.30).cgColor)
         let pill = NSBezierPath(roundedRect: pillRect, xRadius: pillH * 0.5, yRadius: pillH * 0.5)
-        NSColor(srgbRed: 0x18 / 255.0, green: 0x1A / 255.0, blue: 0x1E / 255.0, alpha: 0.92).setFill()
+        AppTheme.hudBg.setFill()
         pill.fill()
 
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        NSColor.white.withAlphaComponent(0.18).setStroke()
+        AppTheme.hudBorder.setStroke()
         pill.lineWidth = 1.0
         pill.stroke()
 

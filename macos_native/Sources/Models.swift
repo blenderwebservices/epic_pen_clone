@@ -15,6 +15,7 @@ enum DrawType: CaseIterable {
     case circle
     case eraser
     case spotlight
+    case selectMove
 
     // PRO tools
     case arrow
@@ -25,7 +26,6 @@ enum DrawType: CaseIterable {
     // PLUS tools
     case text
     case pixelate
-    case selectMove
     case curvedArrow
     case magnifier
     case regionCapture
@@ -34,11 +34,11 @@ enum DrawType: CaseIterable {
 
     var tier: FeatureTier {
         switch self {
-        case .cursor, .pen, .line, .rect, .circle, .eraser, .spotlight:
+        case .cursor, .pen, .line, .rect, .circle, .eraser, .spotlight, .selectMove:
             return .basic
         case .arrow, .highlighter, .laser, .stepStamp:
             return .pro
-        case .text, .pixelate, .selectMove, .curvedArrow, .magnifier, .regionCapture, .pixelRuler, .eyedropper:
+        case .text, .pixelate, .curvedArrow, .magnifier, .regionCapture, .pixelRuler, .eyedropper:
             return .plus
         }
     }
@@ -111,16 +111,139 @@ struct KeystrokeBadge {
 }
 
 enum AppTheme {
-    static let accent = NSColor(srgbRed: 0x00 / 255.0, green: 0xAD / 255.0, blue: 0xB5 / 255.0, alpha: 1.0)
-    static let proGold = NSColor(srgbRed: 0xF5 / 255.0, green: 0xB0 / 255.0, blue: 0x41 / 255.0, alpha: 1.0)
+    static var isDarkMode: Bool {
+        switch AppPreferences.shared.themeMode {
+        case .dark:
+            return true
+        case .light:
+            return false
+        case .system:
+            if let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") {
+                return style.caseInsensitiveCompare("Dark") == .orderedSame
+            }
+            return NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        }
+    }
+
+    static var accent: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0x00 / 255.0, green: 0xAD / 255.0, blue: 0xB5 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0x00 / 255.0, green: 0x89 / 255.0, blue: 0x91 / 255.0, alpha: 1.0)
+    }
+
+    static var proGold: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0xF5 / 255.0, green: 0xB0 / 255.0, blue: 0x41 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0xD4 / 255.0, green: 0x88 / 255.0, blue: 0x06 / 255.0, alpha: 1.0)
+    }
+
     static let proGoldDark = NSColor(srgbRed: 0x1A / 255.0, green: 0x16 / 255.0, blue: 0x08 / 255.0, alpha: 1.0)
-    static let plusPurple = NSColor(srgbRed: 0xA8 / 255.0, green: 0x55 / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+
+    static var plusPurple: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0xA8 / 255.0, green: 0x55 / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0x8B / 255.0, green: 0x35 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
+    }
+
     static let plusPurpleText = NSColor.white
-    static let toolbarBg = NSColor(srgbRed: 0x1E / 255.0, green: 0x20 / 255.0, blue: 0x22 / 255.0, alpha: 0.93)
-    static let toolbarBorder = NSColor.white.withAlphaComponent(0.14)
-    static let divider = NSColor.white.withAlphaComponent(0.10)
-    static let iconInactive = NSColor.white.withAlphaComponent(0.78)
-    static let redAccent = NSColor(srgbRed: 1.0, green: 0x52 / 255.0, blue: 0x52 / 255.0, alpha: 1.0)
+
+    static var toolbarBg: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0x1E / 255.0, green: 0x20 / 255.0, blue: 0x22 / 255.0, alpha: 0.93)
+            : NSColor(srgbRed: 0xF5 / 255.0, green: 0xF6 / 255.0, blue: 0xF9 / 255.0, alpha: 0.95)
+    }
+
+    static var toolbarBorder: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.14)
+    }
+
+    static var divider: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.10)
+    }
+
+    static var iconInactive: NSColor {
+        isDarkMode
+            ? NSColor.white.withAlphaComponent(0.80)
+            : NSColor(srgbRed: 0x1D / 255.0, green: 0x21 / 255.0, blue: 0x28 / 255.0, alpha: 0.85)
+    }
+
+    static var iconDisabled: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.32) : NSColor.black.withAlphaComponent(0.28)
+    }
+
+    static var hoverFill: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)
+    }
+
+    static var handleCapFill: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.04)
+    }
+
+    static var handleButtonBg: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.07)
+    }
+
+    static var handleButtonHoverBg: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.24) : NSColor.black.withAlphaComponent(0.16)
+    }
+
+    static var handleGrip: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.45) : NSColor.black.withAlphaComponent(0.35)
+    }
+
+    static var sectionTitle: NSColor {
+        isDarkMode
+            ? NSColor.white.withAlphaComponent(0.92)
+            : NSColor(srgbRed: 0x1C / 255.0, green: 0x20 / 255.0, blue: 0x26 / 255.0, alpha: 0.92)
+    }
+
+    static var colorTrayBg: NSColor {
+        isDarkMode ? NSColor.black.withAlphaComponent(0.32) : NSColor.black.withAlphaComponent(0.07)
+    }
+
+    static var swatchBorder: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.45) : NSColor.black.withAlphaComponent(0.28)
+    }
+
+    static var swatchActiveBorder: NSColor {
+        isDarkMode ? NSColor.white : NSColor(srgbRed: 0x1C / 255.0, green: 0x20 / 255.0, blue: 0x26 / 255.0, alpha: 0.95)
+    }
+
+    static var hudBg: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0x18 / 255.0, green: 0x1A / 255.0, blue: 0x1E / 255.0, alpha: 0.92)
+            : NSColor(srgbRed: 0xFF / 255.0, green: 0xFF / 255.0, blue: 0xFF / 255.0, alpha: 0.95)
+    }
+
+    static var hudText: NSColor {
+        isDarkMode ? NSColor.white : NSColor(srgbRed: 0x1C / 255.0, green: 0x20 / 255.0, blue: 0x26 / 255.0, alpha: 1.0)
+    }
+
+    static var hudBorder: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.14)
+    }
+
+    static var tooltipBg: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0x1A / 255.0, green: 0x1C / 255.0, blue: 0x22 / 255.0, alpha: 0.97)
+            : NSColor(srgbRed: 0xFD / 255.0, green: 0xFE / 255.0, blue: 0xFF / 255.0, alpha: 0.98)
+    }
+
+    static var tooltipText: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 0xF4 / 255.0, green: 0xF6 / 255.0, blue: 0xFA / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0x18 / 255.0, green: 0x1B / 255.0, blue: 0x24 / 255.0, alpha: 1.0)
+    }
+
+    static var tooltipBorder: NSColor {
+        isDarkMode ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.16)
+    }
+
+    static var redAccent: NSColor {
+        isDarkMode
+            ? NSColor(srgbRed: 1.0, green: 0x52 / 255.0, blue: 0x52 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0, alpha: 1.0)
+    }
 
     static let defaultPaletteHex: [String] = [
         "#FF2E63", // Neon Red
@@ -340,6 +463,8 @@ final class AppState {
 
     init() {
         loadPaletteFromPrefs()
+        let savedIdx = AppPreferences.shared.selectedPaletteIndex
+        activePaletteIndex = max(0, min(palette.count - 1, savedIdx))
     }
 
     func canvasData(for displayID: CGDirectDisplayID) -> DisplayCanvasData {
@@ -377,6 +502,7 @@ final class AppState {
         AppPreferences.shared.customPaletteHex = nil
         loadPaletteFromPrefs()
         activePaletteIndex = 0
+        AppPreferences.shared.selectedPaletteIndex = 0
         notifyChange()
         showHUD("Paleta restaurada a colores predeterminados")
     }
@@ -384,6 +510,7 @@ final class AppState {
     func selectPaletteIndex(_ idx: Int) {
         guard idx >= 0 && idx < palette.count else { return }
         activePaletteIndex = idx
+        AppPreferences.shared.selectedPaletteIndex = idx
         notifyChange()
     }
 
@@ -431,7 +558,7 @@ final class AppState {
         } else if tool == .pixelate {
             showHUD("Censura / Pixelado [PLUS] — Arrastra sobre el área a ocultar")
         } else if tool == .selectMove {
-            showHUD("Mover objetos [PLUS] — Clic para seleccionar · Arrastra para mover · ⌫ para borrar")
+            showHUD("Seleccionar y mover — Clic para seleccionar · Arrastra para mover · ⌫ para borrar")
         } else if tool == .curvedArrow {
             showHUD("Flecha curva [PLUS] — Arrastra para dibujar")
         } else if tool == .regionCapture {

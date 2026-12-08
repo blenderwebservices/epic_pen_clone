@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isToolbarHidden: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        applyTheme(showFeedback: false)
+        observeSystemThemeChanges()
         setupMenuBar()
         setupStatusBarItem()
 
@@ -130,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
         stopCrossDisplayHoverMonitors()
         presenterHUDManager?.stop()
         GlobalHotKeyManager.shared.unregisterAll()
@@ -385,6 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let themeMenuItem = NSMenuItem(title: "Apariencia (\(AppPreferences.shared.themeMode.displayName))", action: nil, keyEquivalent: "")
+        themeMenuItem.submenu = buildAppearanceSubmenu()
+        menu.addItem(themeMenuItem)
+
         let plusSettingsItem = NSMenuItem(title: "Ajustes Plus…", action: #selector(openPlusSettingsMenuAction), keyEquivalent: "")
         plusSettingsItem.target = self
         menu.addItem(plusSettingsItem)
@@ -484,6 +491,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: - Appearance / Theme Switching (System / Light / Dark)
+
+    private func observeSystemThemeChanges() {
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(systemThemeDidChange),
+            name: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil
+        )
+    }
+
+    @objc private func systemThemeDidChange() {
+        DispatchQueue.main.async { [weak self] in
+            if AppPreferences.shared.themeMode == .system {
+                self?.applyTheme(showFeedback: false)
+            }
+        }
+    }
+
+    private func applyTheme(showFeedback: Bool) {
+        let mode = AppPreferences.shared.themeMode
+        switch mode {
+        case .system:
+            NSApp.appearance = nil
+        case .light:
+            NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+
+        toolbarWindow?.toolbarView.refreshFromState()
+        toolbarWindow?.invalidateShadow()
+        FloatingTooltipController.shared.refreshAppearance()
+        for win in canvasWindows.values {
+            win.canvasView.needsDisplay = true
+        }
+        settingsController?.refreshIfOpen()
+
+        if showFeedback {
+            state.showHUD("Tema: \(mode.displayName)")
+        }
+    }
+
+    private func setThemeMode(_ mode: AppThemeMode) {
+        AppPreferences.shared.themeMode = mode
+        applyTheme(showFeedback: true)
+    }
+
+    @objc private func setThemeSystemAction() { setThemeMode(.system) }
+    @objc private func setThemeLightAction() { setThemeMode(.light) }
+    @objc private func setThemeDarkAction() { setThemeMode(.dark) }
+
+    private func buildAppearanceSubmenu() -> NSMenu {
+        let sub = NSMenu(title: "Apariencia")
+        let current = AppPreferences.shared.themeMode
+        let entries: [(AppThemeMode, Selector)] = [
+            (.system, #selector(setThemeSystemAction)),
+            (.light, #selector(setThemeLightAction)),
+            (.dark, #selector(setThemeDarkAction)),
+        ]
+        for (mode, sel) in entries {
+            let item = NSMenuItem(title: mode.displayName, action: sel, keyEquivalent: "")
+            item.target = self
+            item.state = (current == mode) ? .on : .off
+            sub.addItem(item)
+        }
+        return sub
+    }
+
     // MARK: - Settings & License Window
 
     private func openSettings(tab: Int = 0) {
@@ -499,6 +575,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 },
                 onMultiMonitorChanged: { [weak self] in
                     self?.rebuildCanvasWindows()
+                },
+                onThemeChanged: { [weak self] in
+                    self?.applyTheme(showFeedback: true)
                 }
             )
         }
@@ -622,6 +701,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         appMenu.addItem(settingsItem)
 
+        let appearanceMenuItem = NSMenuItem(title: "Apariencia", action: nil, keyEquivalent: "")
+        appearanceMenuItem.submenu = buildAppearanceSubmenu()
+        appMenu.addItem(appearanceMenuItem)
+
         let plusItem = NSMenuItem(title: "Ajustes Plus…", action: #selector(openPlusSettingsMenuAction), keyEquivalent: "")
         plusItem.target = self
         appMenu.addItem(plusItem)
@@ -677,6 +760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("Círculo", #selector(selectCircleTool), "5"),
             ("Borrador", #selector(selectEraserTool), "6"),
             ("Punto de enfoque (Spotlight)", #selector(selectSpotlightTool), "7"),
+            ("Seleccionar y mover objetos", #selector(selectMoveTool), "m"),
         ]
         for (title, sel, key) in basicItems {
             let item = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -707,7 +791,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let plusActions: [(String, Selector)] = [
             ("Texto rápido en pantalla [PLUS]", #selector(selectTextTool)),
             ("Censura / Pixelado [PLUS]", #selector(selectPixelateTool)),
-            ("Seleccionar y mover objetos [PLUS]", #selector(selectMoveTool)),
             ("Flecha curva [PLUS]", #selector(selectCurvedArrowTool)),
             ("Relleno translúcido [PLUS]", #selector(toggleFillAction)),
             ("Congelar pantalla [PLUS]", #selector(toggleFreezeAction)),

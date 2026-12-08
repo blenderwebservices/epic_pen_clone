@@ -1,5 +1,19 @@
 import Cocoa
 
+enum AppThemeMode: String, CaseIterable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    var displayName: String {
+        switch self {
+        case .system: return "Sistema"
+        case .light: return "Claro"
+        case .dark: return "Oscuro"
+        }
+    }
+}
+
 enum LicensePlan: String, CaseIterable {
     case free = "free"
     case proSubscription = "pro_subscription"
@@ -182,6 +196,8 @@ final class AppPreferences {
         static let pixelateBlockSize = "penScreen.prefs.pixelateBlockSize"
         static let shapeFillOpacity = "penScreen.prefs.shapeFillOpacity"
         static let customPaletteHex = "penScreen.prefs.customPaletteHex"
+        static let selectedPaletteIndex = "penScreen.prefs.selectedPaletteIndex"
+        static let themeMode = "penScreen.prefs.themeMode"
         static let customHotKeys = "penScreen.prefs.customHotKeys"
     }
 
@@ -352,6 +368,22 @@ final class AppPreferences {
                 defaults.removeObject(forKey: Keys.customPaletteHex)
             }
         }
+    }
+
+    var selectedPaletteIndex: Int {
+        get { defaults.integer(forKey: Keys.selectedPaletteIndex) }
+        set { defaults.set(newValue, forKey: Keys.selectedPaletteIndex) }
+    }
+
+    var themeMode: AppThemeMode {
+        get {
+            guard let raw = defaults.string(forKey: Keys.themeMode),
+                  let mode = AppThemeMode(rawValue: raw) else {
+                return .system
+            }
+            return mode
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.themeMode) }
     }
 
     func customHotKey(for actionID: UInt32) -> StoredHotKey? {

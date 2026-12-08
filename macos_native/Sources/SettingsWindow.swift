@@ -4,10 +4,12 @@ final class SettingsWindowController: NSWindowController {
     private let state: AppState
     private let onHotkeysUpdated: (Bool) -> Void
     private let onMultiMonitorChanged: () -> Void
+    private let onThemeChanged: () -> Void
 
     private var tabView: NSTabView!
 
     // Tab 1: General
+    private var themeSegment: NSSegmentedControl!
     private var hotkeysCheckbox: NSButton!
     private var launchAtLoginCheckbox: NSButton!
     private var launchMinimizedCheckbox: NSButton!
@@ -52,13 +54,14 @@ final class SettingsWindowController: NSWindowController {
     private let selectablePlans: [LicensePlan] = [.proSubscription, .proLifetime, .plusSubscription, .plusLifetime]
     private let magnifierStepOptions: [CGFloat] = [0.1, 0.25, 0.5, 1.0]
 
-    init(state: AppState, onHotkeysUpdated: @escaping (Bool) -> Void, onMultiMonitorChanged: @escaping () -> Void) {
+    init(state: AppState, onHotkeysUpdated: @escaping (Bool) -> Void, onMultiMonitorChanged: @escaping () -> Void, onThemeChanged: @escaping () -> Void) {
         self.state = state
         self.onHotkeysUpdated = onHotkeysUpdated
         self.onMultiMonitorChanged = onMultiMonitorChanged
+        self.onThemeChanged = onThemeChanged
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 590, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 590, height: 550),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -84,6 +87,12 @@ final class SettingsWindowController: NSWindowController {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func refreshIfOpen() {
+        if window?.isVisible == true {
+            refreshAllUI()
+        }
     }
 
     private func buildUI() {
@@ -126,6 +135,15 @@ final class SettingsWindowController: NSWindowController {
         header.frame = NSRect(x: 20, y: y, width: 500, height: 22)
         view.addSubview(header)
         y += 30
+
+        let themeLbl = makeLabel("Apariencia (Tema):", size: 12.5, weight: .medium)
+        themeLbl.frame = NSRect(x: 20, y: y + 3, width: 150, height: 18)
+        view.addSubview(themeLbl)
+
+        themeSegment = NSSegmentedControl(labels: ["Sistema", "Claro", "Oscuro"], trackingMode: .selectOne, target: self, action: #selector(themeSegmentChanged))
+        themeSegment.frame = NSRect(x: 180, y: y, width: 340, height: 24)
+        view.addSubview(themeSegment)
+        y += 34
 
         hotkeysCheckbox = NSButton(checkboxWithTitle: "Habilitar atajos globales del sistema (personalizables en Atajos Globales)", target: self, action: #selector(toggleGlobalHotkeys))
         hotkeysCheckbox.frame = NSRect(x: 20, y: y, width: 510, height: 22)
@@ -469,7 +487,7 @@ final class SettingsWindowController: NSWindowController {
         y += 22
 
         let compareText = makeLabel(
-            "• Básico (Gratis): Lápiz, Línea, Rectángulo, Círculo, Punteado, Borrador, Punto de enfoque y Atajos globales.\n• PRO (PENS-SUB / PENS-PRO): Flechas, Resaltador, Puntero láser efímero, Sellos numerados ①②③, Pizarra instantánea y Captura completa.\n• PLUS (PENS-PSUB / PENS-PLUS): Incluye todo PRO + Texto rápido, Censura/Pixelado, Congelar pantalla, Lupa/Zoom, Temporizador de pausa, Efectos de clic/teclas, Mover objetos, Flecha curva, Relleno, Captura de región, Multi-monitor, Regla px, Cuentagotas e Inicio con macOS.",
+            "• Básico (Gratis): Lápiz, Línea, Rectángulo, Círculo, Punteado, Borrador, Punto de enfoque, Seleccionar/Mover objetos y Atajos globales.\n• PRO (PENS-SUB / PENS-PRO): Flechas, Resaltador, Puntero láser efímero, Sellos numerados ①②③, Pizarra instantánea y Captura completa.\n• PLUS (PENS-PSUB / PENS-PLUS): Incluye todo PRO + Texto rápido, Censura/Pixelado, Congelar pantalla, Lupa/Zoom, Temporizador de pausa, Efectos de clic/teclas, Flecha curva, Relleno, Captura de región, Multi-monitor, Regla px, Cuentagotas e Inicio con macOS.",
             size: 11.2,
             weight: .regular,
             color: .secondaryLabelColor,
@@ -485,6 +503,11 @@ final class SettingsWindowController: NSWindowController {
 
     private func refreshAllUI() {
         let prefs = AppPreferences.shared
+        switch prefs.themeMode {
+        case .system: themeSegment.selectedSegment = 0
+        case .light: themeSegment.selectedSegment = 1
+        case .dark: themeSegment.selectedSegment = 2
+        }
         hotkeysCheckbox.state = prefs.globalHotkeysEnabled ? .on : .off
         launchAtLoginCheckbox.state = prefs.launchAtLogin ? .on : .off
         launchMinimizedCheckbox.state = prefs.launchMinimized ? .on : .off
@@ -547,6 +570,14 @@ final class SettingsWindowController: NSWindowController {
     private func updateKeyPlaceholder() {
         let idx = max(0, min(selectablePlans.count - 1, planPopup.indexOfSelectedItem))
         keyInputField.placeholderString = selectablePlans[idx].expectedPrefix
+    }
+
+    @objc private func themeSegmentChanged() {
+        let modes: [AppThemeMode] = [.system, .light, .dark]
+        let idx = max(0, min(modes.count - 1, themeSegment.selectedSegment))
+        AppPreferences.shared.themeMode = modes[idx]
+        onThemeChanged()
+        refreshAllUI()
     }
 
     @objc private func toggleGlobalHotkeys() {

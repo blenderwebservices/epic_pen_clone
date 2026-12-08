@@ -107,6 +107,11 @@ final class ToolbarWindow: NSWindow {
     override var canBecomeKey: Bool { return true }
     override var canBecomeMain: Bool { return true }
 
+    override func orderOut(_ sender: Any?) {
+        FloatingTooltipController.shared.hide()
+        super.orderOut(sender)
+    }
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         return frameRect
     }
@@ -195,6 +200,7 @@ final class ToolbarWindow: NSWindow {
     }
 
     private func beginDrag(at screenPoint: NSPoint) {
+        FloatingTooltipController.shared.hide()
         dragGrabOffset = NSPoint(x: screenPoint.x - frame.origin.x, y: screenPoint.y - frame.origin.y)
     }
 
@@ -253,6 +259,7 @@ enum ToolbarIconKind {
     case pixelRuler
     case eyedropper
     case brushDot
+    case colorSwatch
 }
 
 // MARK: - Collapsible 2-Column Floating Toolbar Container
@@ -282,6 +289,7 @@ final class ToolbarContainerView: NSView {
     private var dashedButton: ToolbarIconButton!
     private var eraserButton: ToolbarIconButton!
     private var spotlightButton: ToolbarIconButton!
+    private var selectMoveButton: ToolbarIconButton!
     private var undoButton: ToolbarIconButton!
 
     // Accordion section headers
@@ -312,7 +320,6 @@ final class ToolbarContainerView: NSView {
     // PLUS — Block 2: Annotation
     private var annotTextButton: ToolbarIconButton!
     private var annotPixelateButton: ToolbarIconButton!
-    private var annotMoveButton: ToolbarIconButton!
     private var annotCurvedArrowButton: ToolbarIconButton!
     private var annotFillButton: ToolbarIconButton!
 
@@ -327,7 +334,6 @@ final class ToolbarContainerView: NSView {
     private var paletteButton: ToolbarIconButton!
     private var colorTrayView: ColorTrayView!
     private var clearButton: ToolbarIconButton!
-    private var settingsButton: ToolbarIconButton!
     private var exitButton: ExitCapButton!
 
     private var dividers: [DividerView] = []
@@ -347,6 +353,7 @@ final class ToolbarContainerView: NSView {
     override var isOpaque: Bool { return false }
 
     func toggleSection(_ section: ExpandableSection) {
+        FloatingTooltipController.shared.hide()
         expandedSection = (expandedSection == section) ? nil : section
         refreshFromState()
         onLayoutHeightChanged?()
@@ -361,7 +368,7 @@ final class ToolbarContainerView: NSView {
         case .plusPresent:
             return [presFreezeButton, presMagnifierButton, presHUDButton, presTimerButton]
         case .plusAnnotate:
-            return [annotTextButton, annotPixelateButton, annotMoveButton, annotCurvedArrowButton, annotFillButton]
+            return [annotTextButton, annotPixelateButton, annotCurvedArrowButton, annotFillButton]
         case .plusProductive:
             return [prodRegionButton, prodMultiMonButton, prodRulerButton, prodEyedropperButton]
         }
@@ -397,10 +404,10 @@ final class ToolbarContainerView: NSView {
 
     private func buildControls() {
         dragHandle = DragHandleView(frame: .zero)
-        dragHandle.toolTip = "Arrastrar barra (botón − para ocultar panel)"
         dragHandle.onDragStart = { [weak self] pt in self?.onDragStart?(pt) }
         dragHandle.onDragMove = { [weak self] pt in self?.onDragMove?(pt) }
         dragHandle.onDragEnd = { [weak self] in self?.onDragEnd?() }
+        dragHandle.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
         dragHandle.onMinimize = { [weak self] in self?.onMinimizePanel?() }
         addSubview(dragHandle)
 
@@ -414,6 +421,7 @@ final class ToolbarContainerView: NSView {
         dashedButton = makeButton(icon: .dashedLine, tooltip: "Sólida / Punteada (⌃⌥D)") { [weak self] in self?.state.toggleDashed() }
         eraserButton = makeButton(icon: .eraser, tooltip: "Borrador (⌃⌥6)") { [weak self] in self?.state.selectTool(.eraser) }
         spotlightButton = makeButton(icon: .spotlight, tooltip: "Punto de enfoque (⌃⌥7 · Scroll: tamaño · Clic: fijar)") { [weak self] in self?.state.toggleSpotlight() }
+        selectMoveButton = makeButton(icon: .selectMove, tooltip: "Seleccionar y mover objetos (⌘M · ⌫ borra)") { [weak self] in self?.state.selectTool(.selectMove) }
         undoButton = makeButton(icon: .symbol("arrow.uturn.backward"), tooltip: "Deshacer (⌃⌥Z)") { [weak self] in self?.state.undo() }
 
         // Collapsible Headers
@@ -450,7 +458,6 @@ final class ToolbarContainerView: NSView {
         // PLUS — Block 2: Annotation
         annotTextButton = makeButton(icon: .textTool, tooltip: "Texto rápido en pantalla [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.text) }
         annotPixelateButton = makeButton(icon: .pixelate, tooltip: "Censura / Pixelado rápido [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.pixelate) }
-        annotMoveButton = makeButton(icon: .selectMove, tooltip: "Seleccionar y mover objetos [PLUS]", badge: .plus) { [weak self] in self?.state.selectTool(.selectMove) }
         annotCurvedArrowButton = makeButton(icon: .curvedArrow, tooltip: "Flecha curva [PLUS] (Shift invierte curva)", badge: .plus) { [weak self] in self?.state.selectTool(.curvedArrow) }
         annotFillButton = makeButton(icon: .shapeFill, tooltip: "Relleno translúcido en figuras [PLUS]", badge: .plus) { [weak self] in self?.state.toggleShapeFilled() }
 
@@ -462,7 +469,7 @@ final class ToolbarContainerView: NSView {
 
         // Style & Actions
         brushSizeButton = makeButton(icon: .brushDot, tooltip: "Grosor de pincel (⌃⌥B)") { [weak self] in self?.state.cycleBrushSize() }
-        paletteButton = makeButton(icon: .symbol("paintpalette"), tooltip: "Paleta de colores") { [weak self] in
+        paletteButton = makeButton(icon: .colorSwatch, tooltip: "Color activo (clic para cambiar)") { [weak self] in
             self?.state.isColorTrayExpanded.toggle()
         }
 
@@ -473,10 +480,9 @@ final class ToolbarContainerView: NSView {
         addSubview(colorTrayView)
 
         clearButton = makeButton(icon: .symbol("trash"), tooltip: "Limpiar pantalla (⌃⌥C)") { [weak self] in self?.state.clearCanvas() }
-        settingsButton = makeButton(icon: .symbol("gearshape"), tooltip: "Ajustes, Plus y Licencia (⌃⌥,)") { [weak self] in self?.onOpenSettings?() }
 
         exitButton = ExitCapButton(frame: .zero)
-        exitButton.toolTip = "Salir de penScreen (⌘Q)"
+        exitButton.helpText = "Salir de penScreen (⌘Q)"
         exitButton.onClick = { NSApp.terminate(nil) }
         addSubview(exitButton)
 
@@ -489,7 +495,7 @@ final class ToolbarContainerView: NSView {
 
     private func makeButton(icon: ToolbarIconKind, tooltip: String, badge: BadgeStyle = .none, action: @escaping () -> Void) -> ToolbarIconButton {
         let btn = ToolbarIconButton(iconKind: icon, badgeStyle: badge, onClick: action)
-        btn.toolTip = tooltip
+        btn.helpText = tooltip
         addSubview(btn)
         return btn
     }
@@ -511,8 +517,10 @@ final class ToolbarContainerView: NSView {
         spotlightButton.isActive = state.isSpotlightVisible
         spotlightButton.tintColor = state.isSpotlightPinned ? AppTheme.proGold : (spotlightButton.isActive ? AppTheme.accent : AppTheme.iconInactive)
 
+        setBasicButton(selectMoveButton, active: state.activeTool == .selectMove)
+
         undoButton.isActive = false
-        undoButton.tintColor = state.hasAnyDrawings ? AppTheme.iconInactive : NSColor.white.withAlphaComponent(0.32)
+        undoButton.tintColor = state.hasAnyDrawings ? AppTheme.iconInactive : AppTheme.iconDisabled
 
         // Headers
         for (section, header) in sectionHeaders {
@@ -526,7 +534,7 @@ final class ToolbarContainerView: NSView {
         setProButton(laserButton, active: state.activeTool == .laser)
         setProButton(stepStampButton, active: state.activeTool == .stepStamp)
         setProButton(whiteboardButton, active: state.boardMode != .transparent)
-        whiteboardButton.toolTip = "Pizarra: \(state.boardMode.displayName) [PRO]"
+        whiteboardButton.helpText = "Pizarra: \(state.boardMode.displayName) [PRO]"
         setProButton(screenshotButton, active: false)
 
         // PLUS
@@ -551,7 +559,6 @@ final class ToolbarContainerView: NSView {
 
         setPlusButton(annotTextButton, active: textActive)
         setPlusButton(annotPixelateButton, active: pixActive)
-        setPlusButton(annotMoveButton, active: state.activeTool == .selectMove)
         setPlusButton(annotCurvedArrowButton, active: state.activeTool == .curvedArrow)
         setPlusButton(annotFillButton, active: state.isShapeFilled)
 
@@ -562,8 +569,8 @@ final class ToolbarContainerView: NSView {
 
         // Style & Actions
         brushSizeButton.brushDotSize = state.brushSize
-        brushSizeButton.tintColor = state.activeColor
-        brushSizeButton.toolTip = "Grosor: \(Int(state.brushSize)) px (⌃⌥B)"
+        brushSizeButton.tintColor = AppTheme.iconInactive
+        brushSizeButton.helpText = "Grosor: \(Int(state.brushSize)) px (⌃⌥B)"
 
         paletteButton.tintColor = state.activeColor
         paletteButton.isActive = state.isColorTrayExpanded
@@ -576,12 +583,17 @@ final class ToolbarContainerView: NSView {
 
         let license = LicenseManager.shared
         if license.activePlan.includesPlus {
-            settingsButton.tintColor = AppTheme.plusPurple
+            dragHandle.settingsTintColor = AppTheme.plusPurple
         } else if license.activePlan.includesPro {
-            settingsButton.tintColor = AppTheme.proGold
+            dragHandle.settingsTintColor = AppTheme.proGold
         } else {
-            settingsButton.tintColor = AppTheme.iconInactive
+            dragHandle.settingsTintColor = AppTheme.iconInactive
         }
+
+        dragHandle.needsDisplay = true
+        for hdr in sectionHeaders.values { hdr.needsDisplay = true }
+        for d in dividers { d.needsDisplay = true }
+        exitButton.needsDisplay = true
 
         layoutSubviewsNow()
         needsDisplay = true
@@ -611,7 +623,7 @@ final class ToolbarContainerView: NSView {
         case .plusPresent:
             return state.isScreenFrozen || state.isMagnifierVisible || state.isPresenterHUDEnabled || state.isBreakTimerActive
         case .plusAnnotate:
-            return state.activeTool == .text || state.activeTool == .pixelate || state.activeTool == .selectMove || state.activeTool == .curvedArrow || state.isShapeFilled
+            return state.activeTool == .text || state.activeTool == .pixelate || state.activeTool == .curvedArrow || state.isShapeFilled
         case .plusProductive:
             return state.activeTool == .regionCapture || state.activeTool == .pixelRuler || state.activeTool == .eyedropper
         }
@@ -646,7 +658,7 @@ final class ToolbarContainerView: NSView {
             (penButton, lineButton),
             (rectButton, circleButton),
             (dashedButton, eraserButton),
-            (spotlightButton, undoButton),
+            (spotlightButton, selectMoveButton),
         ]
         for (l, r) in basicPairs {
             l.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
@@ -695,8 +707,9 @@ final class ToolbarContainerView: NSView {
             colorTrayView.frame = .zero
         }
 
-        clearButton.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
-        settingsButton.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
+        // Actions row: Undo | Clear
+        undoButton.frame = NSRect(x: leftX, y: y, width: btnSize, height: btnSize)
+        clearButton.frame = NSRect(x: rightX, y: y, width: btnSize, height: btnSize)
 
         exitButton.frame = NSRect(x: 0, y: bounds.height - 34, width: w, height: 34)
     }
@@ -739,7 +752,6 @@ final class CollapsibleSectionHeaderView: NSView {
         self.section = section
         self.onToggle = onToggle
         super.init(frame: .zero)
-        self.toolTip = section.tooltip
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -754,9 +766,22 @@ final class CollapsibleSectionHeaderView: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { onToggle() }
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+        FloatingTooltipController.shared.schedule(text: section.tooltip, anchorView: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+        FloatingTooltipController.shared.hide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        FloatingTooltipController.shared.hide()
+        onToggle()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let accent = section.isPlus ? AppTheme.plusPurple : AppTheme.proGold
@@ -777,7 +802,7 @@ final class CollapsibleSectionHeaderView: NSView {
         let titleText = (section == .pro ? "\(chevron) PRO" : "\(chevron) \(section.label)") as NSString
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+            .foregroundColor: AppTheme.sectionTitle,
         ]
         let tSz = titleText.size(withAttributes: titleAttrs)
         titleText.draw(at: NSPoint(x: 7, y: bounds.midY - tSz.height * 0.5), withAttributes: titleAttrs)
@@ -823,14 +848,32 @@ final class DragHandleView: NSView {
     var onDragStart: ((NSPoint) -> Void)?
     var onDragMove: ((NSPoint) -> Void)?
     var onDragEnd: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
     var onMinimize: (() -> Void)?
 
+    var settingsTintColor: NSColor = NSColor.white.withAlphaComponent(0.76) {
+        didSet { needsDisplay = true }
+    }
+
+    private enum HoverZone: Equatable {
+        case none
+        case settings
+        case grip
+        case minimize
+    }
+
     private var isDragging = false
+    private var isSettingsHovered = false
     private var isMinimizeHovered = false
+    private var hoverZone: HoverZone = .none
     private var trackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
+
+    private var settingsButtonRect: NSRect {
+        NSRect(x: 7.0, y: 6.0, width: 18.0, height: 18.0)
+    }
 
     private var minimizeButtonRect: NSRect {
         NSRect(x: bounds.width - 25.0, y: 6.0, width: 18.0, height: 18.0)
@@ -845,22 +888,64 @@ final class DragHandleView: NSView {
     }
 
     override func resetCursorRects() {
-        addCursorRect(NSRect(x: 0, y: 0, width: bounds.width - 26.0, height: bounds.height), cursor: .openHand)
+        addCursorRect(settingsButtonRect, cursor: .arrow)
+        addCursorRect(NSRect(x: 26.0, y: 0, width: max(0, bounds.width - 52.0), height: bounds.height), cursor: .openHand)
         addCursorRect(minimizeButtonRect, cursor: .arrow)
     }
 
+    private func updateHover(at pt: NSPoint) {
+        let setHov = settingsButtonRect.insetBy(dx: -2, dy: -2).contains(pt)
+        let minHov = minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(pt)
+        let newZone: HoverZone = setHov ? .settings : (minHov ? .minimize : .grip)
+        if setHov != isSettingsHovered || minHov != isMinimizeHovered {
+            isSettingsHovered = setHov
+            isMinimizeHovered = minHov
+            needsDisplay = true
+        }
+        if newZone != hoverZone {
+            hoverZone = newZone
+            switch newZone {
+            case .settings:
+                let hk = GlobalHotKeyAction.openSettings.shortcutDisplay
+                FloatingTooltipController.shared.schedule(text: "Ajustes y Licencias (\(hk))", anchorView: self, anchorRect: settingsButtonRect)
+            case .minimize:
+                let hk = GlobalHotKeyAction.togglePanel.shortcutDisplay
+                FloatingTooltipController.shared.schedule(text: "Ocultar panel (\(hk))", anchorView: self, anchorRect: minimizeButtonRect)
+            case .grip:
+                FloatingTooltipController.shared.schedule(text: "Arrastrar panel", anchorView: self, anchorRect: bounds)
+            case .none:
+                FloatingTooltipController.shared.hide(for: self)
+            }
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateHover(at: convert(event.locationInWindow, from: nil))
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        let hovered = minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(pt)
-        if hovered != isMinimizeHovered { isMinimizeHovered = hovered; needsDisplay = true }
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
-        if isMinimizeHovered { isMinimizeHovered = false; needsDisplay = true }
+        hoverZone = .none
+        FloatingTooltipController.shared.hide(for: self)
+        if isSettingsHovered || isMinimizeHovered {
+            isSettingsHovered = false
+            isMinimizeHovered = false
+            needsDisplay = true
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
+        FloatingTooltipController.shared.hide()
+        hoverZone = .none
         let localPt = convert(event.locationInWindow, from: nil)
+        if settingsButtonRect.insetBy(dx: -2, dy: -2).contains(localPt) {
+            isDragging = false
+            onOpenSettings?()
+            return
+        }
         if minimizeButtonRect.insetBy(dx: -2, dy: -2).contains(localPt) {
             isDragging = false
             onMinimize?()
@@ -890,22 +975,42 @@ final class DragHandleView: NSView {
 
         let clipPath = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: bounds.width - 3, height: bounds.height + 22), xRadius: 20.5, yRadius: 20.5)
         clipPath.addClip()
-        NSColor.white.withAlphaComponent(0.05).setFill()
+        AppTheme.handleCapFill.setFill()
         bounds.fill()
 
-        NSColor.white.withAlphaComponent(0.45).setFill()
-        let barW: CGFloat = 26
+        // Left Settings gear button inside handle
+        let setRect = settingsButtonRect
+        (isSettingsHovered ? AppTheme.handleButtonHoverBg : AppTheme.handleButtonBg).setFill()
+        NSBezierPath(ovalIn: setRect).fill()
+        let gearCfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        if let base = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Ajustes")?.withSymbolConfiguration(gearCfg) {
+            let tint = isSettingsHovered ? AppTheme.sectionTitle : settingsTintColor
+            let tinted = NSImage(size: base.size, flipped: false) { r in
+                base.draw(in: r); tint.set(); r.fill(using: .sourceAtop); return true
+            }
+            tinted.draw(in: NSRect(
+                x: setRect.midX - tinted.size.width * 0.5,
+                y: setRect.midY - tinted.size.height * 0.5,
+                width: tinted.size.width,
+                height: tinted.size.height
+            ))
+        }
+
+        // Centered grip lines between left Settings button and right Minimize button
+        AppTheme.handleGrip.setFill()
+        let barW: CGFloat = 24
         let barH: CGFloat = 2
-        let x = (bounds.width - 20.0 - barW) * 0.5 + 4.0
+        let x = (bounds.width - barW) * 0.5
         NSBezierPath(roundedRect: NSRect(x: x, y: 11, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
         NSBezierPath(roundedRect: NSRect(x: x, y: 17, width: barW, height: barH), xRadius: 1, yRadius: 1).fill()
 
+        // Right Minimize ("–") button inside handle
         let minRect = minimizeButtonRect
-        NSColor.white.withAlphaComponent(isMinimizeHovered ? 0.24 : 0.10).setFill()
+        (isMinimizeHovered ? AppTheme.handleButtonHoverBg : AppTheme.handleButtonBg).setFill()
         NSBezierPath(ovalIn: minRect).fill()
 
         let dashRect = NSRect(x: minRect.midX - 4.0, y: minRect.midY - 0.9, width: 8.0, height: 1.8)
-        NSColor.white.withAlphaComponent(isMinimizeHovered ? 0.95 : 0.72).setFill()
+        (isMinimizeHovered ? AppTheme.sectionTitle : AppTheme.iconInactive).setFill()
         NSBezierPath(roundedRect: dashRect, xRadius: 0.9, yRadius: 0.9).fill()
         ctx.restoreGState()
     }
@@ -925,6 +1030,13 @@ final class ToolbarIconButton: NSView {
     var tintColor: NSColor = AppTheme.iconInactive { didSet { needsDisplay = true } }
     var isActive: Bool = false { didSet { needsDisplay = true } }
     var brushDotSize: CGFloat = 5.0 { didSet { needsDisplay = true } }
+    var helpText: String = "" {
+        didSet {
+            if isHovered && helpText != oldValue {
+                FloatingTooltipController.shared.updateIfShowing(for: self, text: helpText)
+            }
+        }
+    }
     let badgeStyle: BadgeStyle
 
     private let onClick: () -> Void
@@ -950,9 +1062,24 @@ final class ToolbarIconButton: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { onClick() }
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+        if !helpText.isEmpty {
+            FloatingTooltipController.shared.schedule(text: helpText, anchorView: self)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+        FloatingTooltipController.shared.hide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        FloatingTooltipController.shared.hide()
+        onClick()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -974,7 +1101,7 @@ final class ToolbarIconButton: NSView {
             bgPath.lineWidth = 1.4
             bgPath.stroke()
         } else if isHovered {
-            NSColor.white.withAlphaComponent(0.09).setFill()
+            AppTheme.hoverFill.setFill()
             bgPath.fill()
         }
 
@@ -1004,6 +1131,7 @@ final class ToolbarIconButton: NSView {
         case .pixelRuler: drawSymbol(named: "ruler", color: tintColor, yOffset: yOff)
         case .eyedropper: drawSymbol(named: "eyedropper", color: tintColor, yOffset: yOff)
         case .brushDot: drawBrushDot(in: ctx, color: tintColor)
+        case .colorSwatch: drawColorSwatchSquare(in: ctx, color: tintColor)
         }
 
         if badgeStyle != .none {
@@ -1032,7 +1160,7 @@ final class ToolbarIconButton: NSView {
 
     private func drawSymbol(named name: String, color: NSColor, yOffset: CGFloat) {
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: toolTip)?.withSymbolConfiguration(config) else { return }
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: helpText.isEmpty ? nil : helpText)?.withSymbolConfiguration(config) else { return }
         let tinted = NSImage(size: base.size, flipped: false) { rect in
             base.draw(in: rect)
             color.set()
@@ -1205,9 +1333,21 @@ final class ToolbarIconButton: NSView {
         let d = max(5.0, min(20.0, brushDotSize))
         let dotRect = NSRect(x: (bounds.width - d) * 0.5, y: (bounds.height - d) * 0.5, width: d, height: d)
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 5.0, color: color.withAlphaComponent(0.55).cgColor)
         color.setFill()
         NSBezierPath(ovalIn: dotRect).fill()
+        ctx.restoreGState()
+    }
+
+    private func drawColorSwatchSquare(in ctx: CGContext, color: NSColor) {
+        let side: CGFloat = 22.0
+        let rect = NSRect(x: (bounds.width - side) * 0.5, y: (bounds.height - side) * 0.5, width: side, height: side)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5.5, yRadius: 5.5)
+        ctx.saveGState()
+        color.setFill()
+        path.fill()
+        (isActive || isHovered ? AppTheme.swatchActiveBorder : AppTheme.swatchBorder).setStroke()
+        path.lineWidth = 1.4
+        path.stroke()
         ctx.restoreGState()
     }
 }
@@ -1248,7 +1388,7 @@ final class ColorTrayView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.32).setFill()
+        AppTheme.colorTrayBg.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
 
         for (i, color) in state.palette.enumerated() {
@@ -1256,9 +1396,9 @@ final class ColorTrayView: NSView {
             let oval = NSBezierPath(ovalIn: rect)
             color.setFill(); oval.fill()
             if i == state.activePaletteIndex {
-                NSColor.white.setStroke(); oval.lineWidth = 2.0; oval.stroke()
+                AppTheme.swatchActiveBorder.setStroke(); oval.lineWidth = 2.0; oval.stroke()
             } else {
-                NSColor.white.withAlphaComponent(0.22).setStroke(); oval.lineWidth = 0.75; oval.stroke()
+                AppTheme.swatchBorder.setStroke(); oval.lineWidth = 0.8; oval.stroke()
             }
         }
     }
@@ -1266,6 +1406,7 @@ final class ColorTrayView: NSView {
 
 final class ExitCapButton: NSView {
     var onClick: (() -> Void)?
+    var helpText: String = ""
     private var isHovered: Bool = false
     private var trackingArea: NSTrackingArea?
 
@@ -1280,9 +1421,24 @@ final class ExitCapButton: NSView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+        if !helpText.isEmpty {
+            FloatingTooltipController.shared.schedule(text: helpText, anchorView: self)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+        FloatingTooltipController.shared.hide(for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        FloatingTooltipController.shared.hide()
+        onClick?()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -1301,5 +1457,217 @@ final class ExitCapButton: NSView {
             tinted.draw(in: NSRect(x: (bounds.width - tinted.size.width) * 0.5, y: (bounds.height - tinted.size.height) * 0.5, width: tinted.size.width, height: tinted.size.height))
         }
         ctx.restoreGState()
+    }
+}
+
+// MARK: - Elevated Floating Tooltip (Always Above Toolbar & Overlays)
+
+final class FloatingTooltipController {
+    static let shared = FloatingTooltipController()
+
+    private let panel: FloatingTooltipPanel
+    private let tooltipView: FloatingTooltipView
+    private var pendingTimer: Timer?
+    private weak var activeOwner: NSView?
+    private var activeAnchorRect: NSRect?
+    private var activeText: String = ""
+    private var lastHideTime: TimeInterval = 0
+
+    private init() {
+        self.tooltipView = FloatingTooltipView(frame: NSRect(x: 0, y: 0, width: 120, height: 26))
+        self.panel = FloatingTooltipPanel(contentView: tooltipView)
+    }
+
+    func schedule(text: String, anchorView: NSView, anchorRect: NSRect? = nil) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            hide(for: anchorView)
+            return
+        }
+
+        pendingTimer?.invalidate()
+        pendingTimer = nil
+
+        let wasVisibleOrRecent = panel.isVisible || (CACurrentMediaTime() - lastHideTime < 0.35)
+        activeOwner = anchorView
+        activeAnchorRect = anchorRect
+        activeText = trimmed
+
+        let delay: TimeInterval = wasVisibleOrRecent ? 0.05 : 0.36
+        pendingTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            self?.presentCurrent()
+        }
+    }
+
+    func updateIfShowing(for owner: NSView, text: String) {
+        guard activeOwner === owner, panel.isVisible else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            hide(for: owner)
+            return
+        }
+        activeText = trimmed
+        presentCurrent()
+    }
+
+    func hide(for owner: NSView) {
+        guard activeOwner === owner else { return }
+        hide()
+    }
+
+    func hide() {
+        pendingTimer?.invalidate()
+        pendingTimer = nil
+        activeOwner = nil
+        activeAnchorRect = nil
+        if panel.isVisible {
+            lastHideTime = CACurrentMediaTime()
+            panel.orderOut(nil)
+        }
+    }
+
+    func refreshAppearance() {
+        tooltipView.needsDisplay = true
+        if panel.isVisible {
+            panel.invalidateShadow()
+        }
+    }
+
+    private func presentCurrent() {
+        pendingTimer?.invalidate()
+        pendingTimer = nil
+
+        guard let owner = activeOwner,
+              let anchorWindow = owner.window,
+              anchorWindow.isVisible,
+              !owner.isHiddenOrHasHiddenAncestor,
+              !activeText.isEmpty else {
+            hide()
+            return
+        }
+
+        // Guard against missed mouseExited events during fast cursor exits
+        let mouseLoc = NSEvent.mouseLocation
+        if !anchorWindow.frame.insetBy(dx: -4, dy: -4).contains(mouseLoc) {
+            hide()
+            return
+        }
+
+        tooltipView.text = activeText
+        let size = tooltipView.intrinsicBubbleSize()
+
+        let localRect = activeAnchorRect ?? owner.bounds
+        let rectInWindow = owner.convert(localRect, to: nil)
+        let anchorScreenRect = anchorWindow.convertToScreen(rectInWindow)
+        let toolbarFrame = anchorWindow.frame
+
+        let screen = anchorWindow.screen
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(toolbarFrame) })
+            ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+
+        let gap: CGFloat = 8.0
+        let edgeMargin: CGFloat = 8.0
+        let leftX = toolbarFrame.minX - gap - size.width
+        let rightX = toolbarFrame.maxX + gap
+        let fitsLeft = leftX >= visibleFrame.minX + edgeMargin
+        let fitsRight = rightX + size.width <= visibleFrame.maxX - edgeMargin
+        let preferLeft = toolbarFrame.midX >= visibleFrame.midX
+
+        var originX: CGFloat
+        if preferLeft {
+            if fitsLeft {
+                originX = leftX
+            } else if fitsRight {
+                originX = rightX
+            } else {
+                originX = max(visibleFrame.minX + edgeMargin, min(leftX, visibleFrame.maxX - size.width - edgeMargin))
+            }
+        } else {
+            if fitsRight {
+                originX = rightX
+            } else if fitsLeft {
+                originX = leftX
+            } else {
+                originX = max(visibleFrame.minX + edgeMargin, min(rightX, visibleFrame.maxX - size.width - edgeMargin))
+            }
+        }
+
+        var originY = round(anchorScreenRect.midY - size.height * 0.5)
+        originY = max(visibleFrame.minY + edgeMargin, min(originY, visibleFrame.maxY - size.height - edgeMargin))
+
+        let targetFrame = NSRect(x: round(originX), y: originY, width: size.width, height: size.height)
+        panel.setFrame(targetFrame, display: false)
+        tooltipView.frame = NSRect(origin: .zero, size: targetFrame.size)
+        tooltipView.needsDisplay = true
+        panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+}
+
+private final class FloatingTooltipPanel: NSPanel {
+    init(contentView: NSView) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 120, height: 26),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isReleasedWhenClosed = false
+        self.hidesOnDeactivate = false
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        self.hasShadow = true
+        self.ignoresMouseEvents = true
+        // Strictly above ToolbarWindow (screenSaverWindow - 1) and CanvasOverlayWindow (screenSaverWindow - 2)
+        self.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        self.contentView = contentView
+    }
+
+    override var canBecomeKey: Bool { return false }
+    override var canBecomeMain: Bool { return false }
+}
+
+private final class FloatingTooltipView: NSView {
+    var text: String = "" {
+        didSet { needsDisplay = true }
+    }
+
+    private let hPad: CGFloat = 10.0
+    private let vPad: CGFloat = 5.0
+
+    override var isOpaque: Bool { return false }
+
+    private var textAttributes: [NSAttributedString.Key: Any] {
+        [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+            .foregroundColor: AppTheme.tooltipText,
+        ]
+    }
+
+    func intrinsicBubbleSize() -> NSSize {
+        let measured = (text as NSString).size(withAttributes: textAttributes)
+        let w = ceil(measured.width) + hPad * 2.0 + 2.0
+        let h = max(24.0, ceil(measured.height) + vPad * 2.0)
+        return NSSize(width: w, height: h)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 7.0, yRadius: 7.0)
+        AppTheme.tooltipBg.setFill()
+        path.fill()
+        AppTheme.tooltipBorder.setStroke()
+        path.lineWidth = 1.0
+        path.stroke()
+
+        let attrs = textAttributes
+        let sz = (text as NSString).size(withAttributes: attrs)
+        let drawPt = NSPoint(
+            x: round((bounds.width - sz.width) * 0.5),
+            y: round((bounds.height - sz.height) * 0.5)
+        )
+        (text as NSString).draw(at: drawPt, withAttributes: attrs)
     }
 }

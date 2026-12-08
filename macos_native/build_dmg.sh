@@ -54,38 +54,64 @@ SOURCES=(
   "$SRC_DIR/main.swift"
 )
 
-echo "=== Compiling x86_64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal) ==="
+# Optional commercial build flag: COMMERCIAL_BUILD=1 ./macos_native/build_dmg.sh (or pass --commercial)
+COMMERCIAL_BUILD="${COMMERCIAL_BUILD:-0}"
+for arg in "$@"; do
+  if [ "$arg" = "--commercial" ]; then
+    COMMERCIAL_BUILD="1"
+  fi
+done
+
+SWIFT_EXTRA_FLAGS=()
+if [ "$COMMERCIAL_BUILD" = "1" ]; then
+  echo "=== Mode: COMMERCIAL_BUILD enabled ==="
+  SWIFT_EXTRA_FLAGS+=("-D" "COMMERCIAL_BUILD")
+fi
+
+echo "=== Compiling x86_64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal, Level-1 hardened) ==="
 xcrun swiftc \
   -O \
+  -whole-module-optimization \
+  -module-name penScreen \
+  ${SWIFT_EXTRA_FLAGS[@]+"${SWIFT_EXTRA_FLAGS[@]}"} \
   -sdk "$SDK_PATH" \
   -target x86_64-apple-macos12.0 \
   -framework Cocoa \
   -framework Carbon \
+  -Xlinker -dead_strip \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
   -o "$OUT_DIR/pen_screen_x86_64"
 
-echo "=== Compiling arm64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal) ==="
+echo "=== Compiling arm64 slice (AppKit/CoreGraphics + Carbon hotkeys, no Metal, Level-1 hardened) ==="
 xcrun swiftc \
   -O \
+  -whole-module-optimization \
+  -module-name penScreen \
+  ${SWIFT_EXTRA_FLAGS[@]+"${SWIFT_EXTRA_FLAGS[@]}"} \
   -sdk "$SDK_PATH" \
   -target arm64-apple-macos12.0 \
   -framework Cocoa \
   -framework Carbon \
+  -Xlinker -dead_strip \
   -Xlinker -dead_strip_dylibs \
   "${SOURCES[@]}" \
   -o "$OUT_DIR/pen_screen_arm64"
 
-echo "=== Creating universal binary ==="
+echo "=== Creating universal binary & stripping local/debug symbols (Level-1 hardening) ==="
 lipo -create \
   "$OUT_DIR/pen_screen_x86_64" \
   "$OUT_DIR/pen_screen_arm64" \
   -output "$APP_BUNDLE/Contents/MacOS/penScreen"
 
 rm -f "$OUT_DIR/pen_screen_x86_64" "$OUT_DIR/pen_screen_arm64"
+xcrun strip -S -x "$APP_BUNDLE/Contents/MacOS/penScreen"
 chmod +x "$APP_BUNDLE/Contents/MacOS/penScreen"
 
-echo "=== Verifying linked libraries (ensuring zero Metal dependency) ==="
+echo "=== Verifying stripped symbols & linked libraries (ensuring zero Metal dependency) ==="
+LOCAL_SYM_COUNT="$(nm -gU "$APP_BUNDLE/Contents/MacOS/penScreen" 2>/dev/null | wc -l | tr -d ' ')"
+ALL_SYM_COUNT="$(nm "$APP_BUNDLE/Contents/MacOS/penScreen" 2>/dev/null | wc -l | tr -d ' ')"
+echo "Exported symbols: $LOCAL_SYM_COUNT | Total symbol table entries (incl. external refs): $ALL_SYM_COUNT"
 lipo -info "$APP_BUNDLE/Contents/MacOS/penScreen"
 otool -L "$APP_BUNDLE/Contents/MacOS/penScreen"
 if otool -L "$APP_BUNDLE/Contents/MacOS/penScreen" | grep -qiE "Metal\.framework|MetalKit\.framework"; then
@@ -98,7 +124,7 @@ if nm -u "$APP_BUNDLE/Contents/MacOS/penScreen" 2>/dev/null | grep -qiE "MTLCrea
 fi
 
 echo "=== Building AppIcon.icns ==="
-ICONSET_TMP="$(mktemp -d /tmp/epic_pen_iconset.XXXXXX)/AppIcon.iconset"
+ICONSET_TMP="$(mktemp -d /tmp/pen_screen_iconset.XXXXXX)/AppIcon.iconset"
 mkdir -p "$ICONSET_TMP"
 cp "$ICONSET_SRC/app_icon_16.png"   "$ICONSET_TMP/icon_16x16.png"
 cp "$ICONSET_SRC/app_icon_32.png"   "$ICONSET_TMP/icon_16x16@2x.png"
@@ -119,7 +145,13 @@ printf "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
 
 echo "=== Signing .app bundle ==="
 xattr -cr "$APP_BUNDLE"
-codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
+if [ "$SIGNING_IDENTITY" = "-" ]; then
+  codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+else
+  echo "Signing with Developer ID + Hardened Runtime: $SIGNING_IDENTITY"
+  codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+fi
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" 2>&1
 
 echo "=== Creating compressed DMG ==="
